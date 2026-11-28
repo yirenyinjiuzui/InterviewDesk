@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { DOC_EXTENSIONS, extractDocText, normalizeDocText } from '../electron/docparse';
+import { DOC_EXTENSIONS, extractDocText, normalizeDocText, readPickedDocument } from '../electron/docparse';
 
 const FIX = join(__dirname, 'fixtures');
 
@@ -40,6 +40,29 @@ describe('extractDocText (deterministic resume/JD parsing)', () => {
         writeFileSync(file, bytes);
         expect(await extractDocText(file)).toBe(expected);
       }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('rejects invalid text encoding instead of silently importing replacement characters', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mc-doc-invalid-'));
+    try {
+      const original = join(dir, 'valid.txt');
+      writeFileSync(original, 'Synthetic text with literal \uFFFD and 中文', 'utf8');
+      expect(await extractDocText(original)).toBe('Synthetic text with literal \uFFFD and 中文');
+      for (const [name, bytes] of [
+        ['legacy.txt', [0xd6, 0xd0, 0xce, 0xc4]],
+        ['truncated-le.md', [0xff, 0xfe, 0x61]],
+        ['truncated-be.txt', [0xfe, 0xff, 0x61]],
+      ] as const) {
+        const file = join(dir, name);
+        writeFileSync(file, Buffer.from(bytes));
+        await expect(extractDocText(file)).rejects.toThrow(/UTF-8/);
+        await expect(readPickedDocument(file)).rejects.toThrow(/UTF-8/);
+      }
+      expect(await readPickedDocument(original)).toEqual({ name: 'valid.txt', text: 'Synthetic text with literal \uFFFD and 中文', chars: 'Synthetic text with literal \uFFFD and 中文'.length });
+      const missing = join(dir, 'missing.pdf');
+      await expect(readPickedDocument(missing)).rejects.toThrow(/无法读取文件/);
+      await expect(readPickedDocument(missing)).rejects.not.toThrow(dir);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

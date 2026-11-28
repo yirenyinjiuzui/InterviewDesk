@@ -50,7 +50,7 @@ import { KnowledgeStore } from './knowledge';
 import { completeBilingualAnswer, interviewDelta, interviewChat, translateTranscript, updateInterviewMemo } from './llm/translate';
 import { InterviewLibraryStore } from './interviewLibrary';
 import { SessionStore } from './sessions';
-import { DOC_EXTENSIONS, extractDocText } from './docparse';
+import { DOC_EXTENSIONS, readPickedDocument } from './docparse';
 import { basename } from 'path';
 import { chatOnce, chatStream, type ChatResult } from './llm/adapter';
 import { visionChat } from './llm/vision';
@@ -925,15 +925,9 @@ function bootstrap(): void {
         properties: ['openFile'],
       });
       if (r.canceled || !r.filePaths[0]) return null;
-      try {
-        // deterministic parse (mammoth / pdf-parse) — no LLM in the loop;
-        // '' for scanned PDFs, the renderer warns the user
-        const text = await extractDocText(r.filePaths[0]);
-        return { name: basename(r.filePaths[0]), text, chars: text.length };
-      } catch (e) {
-        console.error('[knowledge] pick failed:', (e as Error).message);
-        return null;
-      }
+      // A cancelled dialog returns null; a selected file that cannot be read
+      // rejects so the materials panel can show the error without changing its draft.
+      return readPickedDocument(r.filePaths[0]);
     });
     ipcMain.handle(IPC.libraryGet, () => interviewLibrary.get());
     ipcMain.handle(IPC.librarySave, (_e, value: InterviewLibraryUpdate) => interviewLibrary.save(value));

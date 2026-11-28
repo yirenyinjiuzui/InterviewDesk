@@ -5,7 +5,7 @@
  * text layer and yield '' — the renderer surfaces that as a warning.
  */
 import { readFileSync } from 'fs';
-import { extname } from 'path';
+import { basename, extname } from 'path';
 
 /** extensions offered in the pick dialog (parse support below must match) */
 export const DOC_EXTENSIONS = ['md', 'markdown', 'txt', 'docx', 'pdf'];
@@ -43,5 +43,24 @@ export async function extractDocText(filePath: string): Promise<string> {
   const bytes = readFileSync(filePath);
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
     : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-  return normalizeDocText(new TextDecoder(encoding).decode(bytes));
+  try {
+    return normalizeDocText(new TextDecoder(encoding, { fatal: true }).decode(bytes));
+  } catch {
+    throw new TextEncodingError('无法识别文本编码，请另存为 UTF-8 或带 BOM 的 UTF-16 后重试。 / Unsupported or damaged text encoding. Save as UTF-8 or BOM-marked UTF-16 and retry.');
+  }
+}
+
+class TextEncodingError extends Error {}
+
+/** File chooser cancellation is handled by the caller. A selected file that
+ * fails to parse must reject so the materials panel can display the error. */
+export async function readPickedDocument(filePath: string): Promise<{ name: string; text: string; chars: number }> {
+  try {
+    const text = await extractDocText(filePath);
+    return { name: basename(filePath), text, chars: text.length };
+  } catch (error) {
+    if (error instanceof TextEncodingError) throw error;
+    // Do not surface parser internals or local absolute paths in the UI.
+    throw new Error('无法读取文件，请检查文件是否完好并换用支持的格式。 / Cannot read file. Check that it is intact and use a supported format.');
+  }
 }
