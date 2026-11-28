@@ -10,7 +10,7 @@ const empty = { sessions: [], currentId: null };
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'mc-history-')); file = join(dir, 'sessions.json'); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-it.each(['{"sessions":[', '{"other":[]}', '{"sessions":[null]}'])('preserves unreadable history and rejects saves (%s)', (raw) => {
+it.each(['{"sessions":[', '{"other":[]}', '{"sessions":[null]}', '{"sessions":[{"id":"","turns":[]}]}', '{"sessions":[{"id":"  ","turns":[]}]}'])('preserves unreadable history and rejects saves (%s)', (raw) => {
   writeFileSync(file, raw);
   const store = new SessionStore(file);
   expect(() => store.load()).toThrow();
@@ -67,4 +67,39 @@ it('does not overwrite corrupted, deleted or newly created history after a succe
   writeFileSync(file, JSON.stringify(empty));
   expect(() => missing.save(empty)).toThrow();
   expect(readFileSync(file, 'utf8')).toBe(JSON.stringify(empty));
+});
+
+it('preserves a restored backup containing two distinct interviews with the same ID', () => {
+  // A manually consolidated backup can contain two records that appear distinct
+  // but the renderer edits/deletes sessions by ID, not by name or array index.
+  const duplicate = {
+    sessions: [
+      { id: 'same-id', name: 'Interview A', createdAt: 1, turns: [], jdText: 'Synthetic role A' },
+      { id: 'same-id', name: 'Interview B', createdAt: 2, turns: [], jdText: 'Synthetic role B' },
+    ],
+    currentId: 'same-id',
+  };
+  const raw = JSON.stringify(duplicate);
+  writeFileSync(file, raw);
+  const store = new SessionStore(file);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file, 'utf8')).toBe(raw);
+
+  // Correcting only the colliding identifier allows the entire history to recover.
+  duplicate.sessions[1].id = 'other-id';
+  writeFileSync(file, JSON.stringify(duplicate));
+  expect(store.load()).toEqual(duplicate);
+  expect(() => store.save(duplicate)).not.toThrow();
+});
+
+it('does not replace valid history with an ambiguous duplicate-ID save', () => {
+  const store = new SessionStore(file);
+  const original = { sessions: [{ id: 'A', name: 'Interview A', createdAt: 1, turns: [] }], currentId: 'A' };
+  store.save(original);
+  const saved = readFileSync(file);
+  const duplicate = { ...original, sessions: [...original.sessions, { ...original.sessions[0], name: 'Interview B' }] };
+  expect(() => store.save(duplicate)).toThrow(/session history/i);
+  expect(readFileSync(file)).toEqual(saved);
+  expect(store.load()).toEqual(original);
 });
