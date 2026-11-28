@@ -7,6 +7,19 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
 import type { SessionsFile } from '../shared/protocol';
 
+/** Each renderer edit/delete targets a session ID, so ambiguous IDs are invalid
+ * even when the JSON is otherwise readable. Never silently discard a record. */
+function validSessionList(sessions: unknown): sessions is SessionsFile['sessions'] {
+  if (!Array.isArray(sessions)) return false;
+  const ids = new Set<string>();
+  return sessions.every((s) => {
+    if (!s || typeof s.id !== 'string' || !s.id.trim() || ids.has(s.id) ||
+      !Array.isArray(s.turns) || (s.segments != null && !Array.isArray(s.segments))) return false;
+    ids.add(s.id);
+    return true;
+  });
+}
+
 export class SessionStore {
   private canSave?: boolean;
   private lastRead: Buffer | null = null;
@@ -17,9 +30,7 @@ export class SessionStore {
     try {
       const bytes = readFileSync(this.filePath);
       const raw = JSON.parse(bytes.toString('utf8')) as Partial<SessionsFile> | null;
-      if (!Array.isArray(raw?.sessions) || !raw.sessions.every((s) =>
-        s && typeof s.id === 'string' && Array.isArray(s.turns) &&
-        (s.segments == null || Array.isArray(s.segments)))) {
+      if (!validSessionList(raw?.sessions)) {
         throw new Error('Invalid session history');
       }
       this.lastRead = bytes;
@@ -38,6 +49,7 @@ export class SessionStore {
   save(data: SessionsFile): void {
     if (this.canSave === undefined) this.load();
     if (!this.canSave) throw new Error('会话历史尚未恢复，已暂停保存。 / Restore session history before saving.');
+    if (!validSessionList(data.sessions)) throw new Error('会话历史记录无效，已拒绝保存。 / Invalid session history; save refused.');
     this.checkUnchanged();
     mkdirSync(dirname(this.filePath), { recursive: true });
     const tmp = `${this.filePath}.tmp`;
