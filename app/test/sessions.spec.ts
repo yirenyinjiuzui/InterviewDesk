@@ -123,3 +123,26 @@ it('preserves a restored history containing malformed UTF-8 instead of replacing
   store.save(valid);
   expect(new SessionStore(file).load()).toEqual(valid);
 });
+
+it.each([
+  { name: { broken: 'Synthetic title' } },
+  { name: null },
+  { createdAt: 'not-a-timestamp' },
+  { createdAt: null },
+])('protects the history if required session display metadata is invalid (%j)', (broken) => {
+  const valid = {
+    sessions: [{ id: 'A', name: '面试 A', createdAt: 0, turns: [], kbText: 'Synthetic legacy material' }],
+    currentId: 'A',
+  };
+  const damaged = { ...valid, sessions: [{ ...valid.sessions[0], ...broken }] };
+  const raw = Buffer.from(JSON.stringify(damaged));
+  writeFileSync(file, raw);
+  const store = new SessionStore(file);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file)).toEqual(raw);
+  writeFileSync(file, JSON.stringify(valid));
+  expect(store.load()).toEqual(valid);
+  expect(() => store.save(damaged as unknown as typeof valid)).toThrow(/session history/i);
+  expect(new SessionStore(file).load()).toEqual(valid);
+});

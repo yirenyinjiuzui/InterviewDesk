@@ -9,12 +9,15 @@ import { TextDecoder } from 'node:util';
 import type { SessionsFile } from '../shared/protocol';
 
 /** Each renderer edit/delete targets a session ID, so ambiguous IDs are invalid
- * even when the JSON is otherwise readable. Never silently discard a record. */
+ * even when the JSON is otherwise readable. Display names and creation times
+ * are also required by the session selector and library ordering. Never silently
+ * discard a record. */
 function validSessionList(sessions: unknown): sessions is SessionsFile['sessions'] {
   if (!Array.isArray(sessions)) return false;
   const ids = new Set<string>();
   return sessions.every((s) => {
     if (!s || typeof s.id !== 'string' || !s.id.trim() || ids.has(s.id) ||
+      typeof s.name !== 'string' || typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt) ||
       !Array.isArray(s.turns) || (s.segments != null && !Array.isArray(s.segments))) return false;
     ids.add(s.id);
     return true;
