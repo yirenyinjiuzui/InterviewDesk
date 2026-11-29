@@ -5,6 +5,7 @@
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
+import { TextDecoder } from 'node:util';
 import type { SessionsFile } from '../shared/protocol';
 
 /** Each renderer edit/delete targets a session ID, so ambiguous IDs are invalid
@@ -29,7 +30,10 @@ export class SessionStore {
     this.canSave = false;
     try {
       const bytes = readFileSync(this.filePath);
-      const raw = JSON.parse(bytes.toString('utf8')) as Partial<SessionsFile> | null;
+      // Buffer.toString silently replaces malformed bytes. A later save would
+      // permanently overwrite the original restored history with replacement text.
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      const raw = JSON.parse(text) as Partial<SessionsFile> | null;
       if (!validSessionList(raw?.sessions)) {
         throw new Error('Invalid session history');
       }
