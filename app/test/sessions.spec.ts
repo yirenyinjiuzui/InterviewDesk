@@ -103,3 +103,23 @@ it('does not replace valid history with an ambiguous duplicate-ID save', () => {
   expect(readFileSync(file)).toEqual(saved);
   expect(store.load()).toEqual(original);
 });
+
+it('preserves a restored history containing malformed UTF-8 instead of replacing unreadable text', () => {
+  const valid = { sessions: [{ id: 'A', name: 'Synthetic interview', createdAt: 1, turns: [], jdText: '角色 � 数据' }], currentId: 'A' };
+  const raw = Buffer.concat([
+    Buffer.from('{"sessions":[{"id":"A","name":"Synthetic interview","createdAt":1,"turns":[],"jdText":"'),
+    Buffer.from([0xe4, 0xb8]), // truncated three-byte code point inside otherwise parseable JSON
+    Buffer.from('"}],"currentId":"A"}'),
+  ]);
+  writeFileSync(file, raw);
+  const store = new SessionStore(file);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file)).toEqual(raw);
+
+  // A replacement character deliberately present in valid UTF-8 remains valid.
+  writeFileSync(file, JSON.stringify(valid));
+  expect(store.load()).toEqual(valid);
+  store.save(valid);
+  expect(new SessionStore(file).load()).toEqual(valid);
+});
