@@ -87,7 +87,7 @@ export function AnswerSession({
   const [stick, setStick] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
   const [questionEditorOpen, setQuestionEditorOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const [addingScript, setAddingScript] = useState(false);
   const [scriptTitle, setScriptTitle] = useState('');
   const [scriptText, setScriptText] = useState('');
@@ -103,6 +103,8 @@ export function AnswerSession({
   useEffect(() => {
     setStick(true);
     setPendingDeleteId(null);
+    setRenamingId(null);
+    setNameDraft('');
     setAddingScript(false);
     setScriptTitle('');
     setScriptText('');
@@ -130,22 +132,22 @@ export function AnswerSession({
   return (
     <section className="pane pane-answer">
       <header className="pane-head session-bar">
-        {editing ? (
+        {renamingId === currentId ? (
           <input
             className="session-select"
             autoFocus
             value={nameDraft}
             onChange={(e) => setNameDraft(e.target.value)}
             onBlur={() => {
-              onRename(currentId, nameDraft);
-              setEditing(false);
+              onRename(renamingId, nameDraft);
+              setRenamingId(null);
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
-                onRename(currentId, nameDraft);
-                setEditing(false);
+                onRename(renamingId, nameDraft);
+                setRenamingId(null);
               } else if (e.key === 'Escape') {
-                setEditing(false);
+                setRenamingId(null);
               }
             }}
           />
@@ -170,7 +172,7 @@ export function AnswerSession({
           <div className="session-more-menu">
             <label title={t.uiLang === 'zh' ? '开启后会调用接口翻译问题' : 'Uses API to translate questions'}><input type="checkbox" checked={showChineseQuestion} onChange={(e) => onShowChineseQuestion(e.target.checked)} />{t.uiLang === 'zh' ? '问题中文释义' : 'Chinese question gloss'}</label>
             <button className="btn btn-sm" onClick={(e) => { setAddingScript((v) => !v); e.currentTarget.closest('details')?.removeAttribute('open'); }}>{t.uiLang === 'zh' ? '添加讲稿' : 'Add script'}</button>
-            <button className="btn btn-sm" onClick={() => { setNameDraft(currentName); setEditing(true); }} title={t.answer.renameTitle}>{t.uiLang === 'zh' ? '重命名会话' : 'Rename session'}</button>
+            <button className="btn btn-sm" onClick={() => { setNameDraft(currentName); setRenamingId(currentId); }} title={t.answer.renameTitle}>{t.uiLang === 'zh' ? '重命名会话' : 'Rename session'}</button>
             <button className="btn btn-sm" onClick={onClear} title={`${t.answer.clearTitle} · ${t.uiLang === 'zh' ? '保留固定讲稿' : 'Keeps pinned scripts'}${clearShortcut ? ` (${clearShortcut})` : ''}`}>{t.answer.clear}</button>
             <button className="btn btn-sm" disabled={!currentSession} onClick={(e) => {
               setPendingDeleteId(currentId);
