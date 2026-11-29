@@ -125,6 +125,21 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  const deleteMenu=async()=>{await ev('document.querySelector(".session-more").open=true');await click('删除会话');};
  const deleteGroup='document.querySelector("[aria-label=\\"确认删除会话\\"]")';
  const persisted=()=>ev('(async()=>{const f=await window.mc.loadSessions();return f.sessions.map(s=>s.id).sort()})()');
+ // Starting a new session programmatically while the rename input is active
+ // must not leave the previous session's draft attached to the new record.
+ const oldNames=await ev('(async()=>Object.fromEntries((await window.mc.loadSessions()).sessions.map(s=>[s.id,s.name])))()');
+ await ev('document.querySelector(".session-more").open=true');await click('重命名会话');
+ await wait(()=>ev('!!document.querySelector("input.session-select")'));
+ await setValue('input.session-select','Unfinished rename');
+ await click('＋');
+ await wait(()=>ev('!!document.querySelector("select.session-select")'));
+ const newId=await ev('document.querySelector("select.session-select").value');
+ assert.ok(!Object.hasOwn(oldNames,newId));
+ await wait(async()=> (await persisted()).includes(newId));
+ await deleteMenu();await click('确认删除');
+ await wait(async()=>!(await persisted()).includes(newId));
+ assert.deepEqual(await ev('(async()=>Object.fromEntries((await window.mc.loadSessions()).sessions.map(s=>[s.id,s.name])))()'),oldNames);
+ await select('reading');
  await deleteMenu();await wait(()=>ev(`!!${deleteGroup}`));
  assert.ok((await ev(`${deleteGroup}.innerText`)).includes(await ev('document.querySelector(".session-select").selectedOptions[0].textContent')));
  assert.deepEqual(await persisted(),['legacy','reading']);
@@ -134,6 +149,6 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await select('reading');await deleteMenu();await click('确认删除');
  await wait(async()=>JSON.stringify(await persisted())==='["legacy"]');
  await reload();assert.equal(await ev('document.querySelector(".session-select").value'),'legacy');
- console.log(JSON.stringify({ok:true,profile:dir,answers:answers().length,translations:translations().length,checks:['parallel translation and streaming answer','complete original question','all three selected-answer revisions','rewrite cancellation keeps original','translation failure and independent retry','pin and paste scripts','clear preserves scripts','collapse and preference persist','old session compatibility','stream pauses on scroll up, jump returns to bottom and follows later chunks','two models share one translation','revision keeps selected model','Chinese answers','revision keeps original language','legacy text answer keeps text account after mode switch','Ctrl+Enter','640px layout','session deletion confirmation, cancel, switch and persistence']}));
+ console.log(JSON.stringify({ok:true,profile:dir,answers:answers().length,translations:translations().length,checks:['parallel translation and streaming answer','complete original question','all three selected-answer revisions','rewrite cancellation keeps original','translation failure and independent retry','pin and paste scripts','clear preserves scripts','collapse and preference persist','old session compatibility','stream pauses on scroll up, jump returns to bottom and follows later chunks','two models share one translation','revision keeps selected model','Chinese answers','revision keeps original language','legacy text answer keeps text account after mode switch','Ctrl+Enter','640px layout','session rename draft isolation and preservation','session deletion confirmation, cancel, switch and persistence']}));
  }finally{ws?.close();if(child?.pid)try{execFileSync('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore'});}catch{}server.closeAllConnections();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
