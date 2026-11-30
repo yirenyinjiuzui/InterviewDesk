@@ -1,0 +1,75 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { InterviewLibraryPanel } from '../src/components/InterviewLibraryPanel';
+import { I18nProvider } from '../src/i18n';
+import { readPickedDocument } from '../electron/docparse';
+
+describe('Interview materials import retry', () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  let dir: string;
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('React', React);
+    // jsdom has no native modal dialogue opening; the panel itself still renders.
+    vi.stubGlobal('HTMLDialogElement', window.HTMLDialogElement);
+    Object.defineProperty(window.HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.open = true; } });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    dir = mkdtempSync(join(tmpdir(), 'mc-import-retry-'));
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    rmSync(dir, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+  });
+
+  it('clears the error after a successful retry in the same panel, but not after cancellation', async () => {
+    const bad = join(dir, 'legacy.txt');
+    const good = join(dir, 'resume.txt');
+    writeFileSync(bad, Buffer.from([0xd6, 0xd0, 0xce, 0xc4])); // GBK-encoded synthetic 中文
+    writeFileSync(good, '中文 synthetic resume', 'utf8');
+    const pickKnowledge = vi.fn()
+      .mockImplementationOnce(() => readPickedDocument(bad))
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(() => readPickedDocument(good))
+      .mockResolvedValueOnce(null);
+    vi.stubGlobal('mc', { pickKnowledge, llmCancel: vi.fn() });
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel
+      library={{ resumeName: 'old.txt', resumeText: 'old resume', resumeSource: '', questions: [] }}
+      sessions={[]} hasLegacyFile={false} {...callbacks}
+    /></I18nProvider>));
+    const clickImport = async () => {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent === '导入简历')!;
+      await act(async () => button.click());
+    };
+    const status = () => container.querySelector('[role="status"]')?.textContent ?? '';
+    const name = () => container.querySelector<HTMLInputElement>('[data-library="name"]')!.value;
+    const content = () => container.querySelector<HTMLTextAreaElement>('[data-library="resume"]')!.value;
+    await clickImport();
+    expect(status()).toContain('UTF-8');
+    expect(name()).toBe('old.txt');
+    expect(content()).toBe('old resume');
+    await clickImport(); // cancel is not a successful retry
+    expect(status()).toContain('UTF-8');
+    await clickImport();
+    expect(name()).toBe('resume.txt');
+    expect(content()).toBe('中文 synthetic resume');
+    expect(status()).toBe('');
+    await clickImport();
+    expect(status()).toBe('');
+    expect(content()).toBe('中文 synthetic resume');
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+  });
+});
