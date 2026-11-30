@@ -43,6 +43,8 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       if (!result.text.trim()) { setMessage(zh ? '文件没有可读取的文字，请换用文本文件。' : 'No readable text in this file.'); return; }
       setDraft((old) => slot !== 'jd' ? { ...old, resumeName: result.name, resumeText: result.text, resumeSource: result.name }
         : { ...old, jdName: result.name, jdText: result.text, jdSource: result.name });
+      // Clear a stale import message only after readable material was imported.
+      setMessage('');
     } catch (e) { setMessage((e as Error).message); }
   };
   const save = async () => {
