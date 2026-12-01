@@ -15,10 +15,15 @@ import type { SessionsFile } from '../shared/protocol';
 function validSessionList(sessions: unknown): sessions is SessionsFile['sessions'] {
   if (!Array.isArray(sessions)) return false;
   const ids = new Set<string>();
+  // Older backups can omit these fields (or use null for an absent slot).
+  // An actual value must be text: startup seeds the interview library from
+  // the resume and the materials panel expects string names and contents.
+  const materialFields = ['kbName', 'kbText', 'resumeName', 'resumeText', 'jdName', 'jdText'] as const;
   return sessions.every((s) => {
     if (!s || typeof s.id !== 'string' || !s.id.trim() || ids.has(s.id) ||
       typeof s.name !== 'string' || typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt) ||
-      !Array.isArray(s.turns) || (s.segments != null && !Array.isArray(s.segments))) return false;
+      !Array.isArray(s.turns) || (s.segments != null && !Array.isArray(s.segments)) ||
+      materialFields.some((key) => s[key] != null && typeof s[key] !== 'string')) return false;
     ids.add(s.id);
     return true;
   });

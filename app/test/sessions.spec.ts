@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { SessionStore } from '../electron/sessions';
+import { InterviewLibraryStore } from '../electron/interviewLibrary';
 
 let dir: string;
 let file: string;
@@ -145,4 +146,68 @@ it.each([
   expect(store.load()).toEqual(valid);
   expect(() => store.save(damaged as unknown as typeof valid)).toThrow(/session history/i);
   expect(new SessionStore(file).load()).toEqual(valid);
+});
+
+it.each([
+  { resumeText: 17 },
+  { resumeName: { filename: 'cv.md' } },
+  { jdText: ['Synthetic role'] },
+  { jdName: false },
+  { kbText: { text: 'Synthetic legacy CV' } },
+  { kbName: 42 },
+])('rejects invalid restored material fields before startup or save (%j)', (broken) => {
+  const valid = {
+    sessions: [{ id: 'A', name: 'Interview A', createdAt: 1, turns: [], resumeName: 'CV', resumeText: '虚构简历', jdName: 'JD', jdText: 'Synthetic role' },
+      { id: 'B', name: 'Interview B', createdAt: 2, turns: [], kbName: 'legacy.md', kbText: 'Synthetic legacy CV' }],
+    currentId: 'A',
+  };
+  const damaged = { ...valid, sessions: [{ ...valid.sessions[0], ...broken }, valid.sessions[1]] };
+  const original = Buffer.from(JSON.stringify(damaged));
+  writeFileSync(file, original);
+  const store = new SessionStore(file);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file)).toEqual(original);
+
+  writeFileSync(file, JSON.stringify(valid));
+  expect(store.load()).toEqual(valid);
+  expect(() => store.save(damaged as unknown as typeof valid)).toThrow(/session history/i);
+  expect(new SessionStore(file).load()).toEqual(valid);
+});
+
+it('retains empty and absent material fields, including old nullable defaults', () => {
+  const history = {
+    sessions: [{ id: 'A', name: 'Legacy', createdAt: 1, turns: [], resumeName: null, resumeText: null, kbName: 'legacy.md', kbText: 'Synthetic legacy CV' },
+      { id: 'B', name: 'Current', createdAt: 2, turns: [], resumeName: '', resumeText: '', jdName: '', jdText: '' }],
+    currentId: 'A',
+  };
+  writeFileSync(file, JSON.stringify(history));
+  const store = new SessionStore(file);
+  expect(store.load()).toEqual(history);
+  store.save(store.load());
+  expect(new SessionStore(file).load()).toEqual(history);
+});
+
+it('restores default material only after a damaged resume in a backup is repaired', () => {
+  const history = { sessions: [
+    { id: 'A', name: 'Older session', createdAt: 1, turns: [], kbText: 'Synthetic older CV' },
+    { id: 'B', name: 'Latest session', createdAt: 2, turns: [], resumeName: 'cv.md', resumeText: 'Synthetic current CV' },
+  ], currentId: 'B' };
+  const broken = { ...history, sessions: [history.sessions[0], { ...history.sessions[1], resumeText: 17 }] };
+  const raw = Buffer.from(JSON.stringify(broken));
+  writeFileSync(file, raw);
+  const sessionStore = new SessionStore(file);
+  expect(() => sessionStore.load()).toThrow(/session history/i);
+  expect(readFileSync(file)).toEqual(raw);
+
+  writeFileSync(file, JSON.stringify(history));
+  const restored = sessionStore.load();
+  const library = new InterviewLibraryStore(join(dir, 'library.sqlite'), restored.sessions);
+  try {
+    expect(library.get()).toMatchObject({ resumeName: 'cv.md', resumeText: 'Synthetic current CV', resumeSource: 'Latest session' });
+  } finally {
+    library.close();
+  }
+  sessionStore.save(restored);
+  expect(new SessionStore(file).load()).toEqual(history);
 });
