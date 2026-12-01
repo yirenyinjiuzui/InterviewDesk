@@ -211,3 +211,29 @@ it('restores default material only after a damaged resume in a backup is repaire
   sessionStore.save(restored);
   expect(new SessionStore(file).load()).toEqual(history);
 });
+
+it('restores a Windows UTF-8 BOM backup and keeps the original bytes until an explicit save', () => {
+  const history = { sessions: [
+    { id: 'A', name: '面试 A', createdAt: 1, turns: [], resumeText: '虚构简历' },
+    { id: 'B', name: '面试 B', createdAt: 2, turns: [], jdText: 'Synthetic role' },
+  ], currentId: 'B' };
+  const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(history))]);
+  writeFileSync(file, original);
+  const store = new SessionStore(file);
+  expect(store.load()).toEqual(history);
+  expect(readFileSync(file)).toEqual(original);
+  store.save(history);
+  expect(new SessionStore(file).load()).toEqual(history);
+});
+
+it('does not overwrite a BOM backup changed externally after it was read', () => {
+  const history = { sessions: [{ id: 'A', name: 'A', createdAt: 1, turns: [] }], currentId: 'A' };
+  const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(history))]);
+  writeFileSync(file, original);
+  const store = new SessionStore(file);
+  expect(store.load()).toEqual(history);
+  const edited = Buffer.concat([original, Buffer.from('\n')]);
+  writeFileSync(file, edited);
+  expect(() => store.save(empty)).toThrow(/history changed/i);
+  expect(readFileSync(file)).toEqual(edited);
+});

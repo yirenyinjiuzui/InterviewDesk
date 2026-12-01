@@ -40,7 +40,10 @@ export class SessionStore {
       const bytes = readFileSync(this.filePath);
       // Buffer.toString silently replaces malformed bytes. A later save would
       // permanently overwrite the original restored history with replacement text.
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      // A Windows editor may add a UTF-8 BOM to a valid restored backup.
+      // Strip only the leading BOM during decoding, retain the raw bytes
+      // for the on-disk conflict check, and still reject malformed UTF-8.
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       const raw = JSON.parse(text) as Partial<SessionsFile> | null;
       if (!validSessionList(raw?.sessions)) {
         throw new Error('Invalid session history');
