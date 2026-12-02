@@ -18,6 +18,7 @@ import {
   type PersonalInfo,
   type PublicSettings,
   type SessionsFile,
+  type SessionsLoadResult,
   type SettingsPatch,
   type TrayCommandPayload,
   type VisionSlot,
@@ -41,7 +42,7 @@ export interface McApi {
   prepareBankAnswer(payload: { requestId: string; question: string; resume?: string; jd?: string; personalInfo?: PersonalInfo }): Promise<InterviewBankAnswer>;
   getLibrary(): Promise<InterviewLibrary>;
   saveLibrary(value: InterviewLibraryUpdate): Promise<InterviewLibrary>;
-  loadSessions(): Promise<SessionsFile>;
+  loadSessions(): Promise<SessionsLoadResult>;
   saveSessions(data: SessionsFile): Promise<void>;
   setStealth(on: boolean): Promise<boolean>;
   sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me', sessionId?: string): void;

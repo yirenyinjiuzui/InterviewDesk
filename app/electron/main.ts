@@ -944,7 +944,7 @@ function bootstrap(): void {
         return parseBankAnswer(completed, generic ? generalBankKey(payload.resume, payload.personalInfo) : bankMaterialKey(payload.resume, payload.jd, payload.personalInfo));
       } finally { llmControllers.delete(payload.requestId); }
     });
-    ipcMain.handle(IPC.sessionsLoad, () => sessionStore.load());
+    ipcMain.handle(IPC.sessionsLoad, () => sessionStore.loadForRenderer());
     ipcMain.handle(IPC.sessionsSave, (_e, data) => sessionStore.save(data));
 
     ipcMain.handle(IPC.regionPick, () => captureQuietScreenshot(getResourceRoot()));
