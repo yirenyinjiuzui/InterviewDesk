@@ -124,6 +124,8 @@ export function App() {
   const currentIdRef = useRef<string>('');
   const answerLangRef = useRef<AnswerLang>('chinese');
   const loaded = useRef(false);
+  // Restoring and normalizing an existing backup is not a user edit.
+  const restoredSnapshot = useRef<{ sessions: StoredSession[]; currentId: string } | null>(null);
   const [restoreError, setRestoreError] = useState('');
   const captureGeneration = useRef(0);
   const lastCaptureAt = useRef(-Infinity);
@@ -381,15 +383,20 @@ export function App() {
       if (f.sessions.length) {
         // heal legacy duplicate segment ids (worker counter used to reset per
         // engine rebuild — translations then landed on multiple bubbles)
-        setSessions(
-          f.sessions.map((s) =>
-            migrateKbSlots(
-              { ...s, segments: reindexSegments(s.segments ?? []), turns: s.turns.map(restoreReadingTurn) },
-              tRef.current.app.legacyKbName,
-            ),
+        const restored = f.sessions.map((session) =>
+          migrateKbSlots(
+            { ...session, segments: reindexSegments(session.segments ?? []), turns: session.turns.map(restoreReadingTurn) },
+            tRef.current.app.legacyKbName,
           ),
         );
-        setCurrentId(f.currentId && f.sessions.some((s) => s.id === f.currentId) ? f.currentId : f.sessions[0].id);
+        const initialWorkspace = s.ui.workspace ?? 'interview';
+        const active = restored.find((session) => session.id === f.currentId && sessionWorkspace(session) === initialWorkspace)
+          ?? restored.find((session) => sessionWorkspace(session) === initialWorkspace)
+          ?? withDefaultResume(newSession(initialWorkspace === 'written' ? (tRef.current.uiLang === 'zh' ? '笔试 1' : 'Written 1') : tRef.current.app.sessionN(1), initialWorkspace), savedLibrary);
+        if (!restored.includes(active)) restored.push(active);
+        restoredSnapshot.current = { sessions: restored, currentId: active.id };
+        setSessions(restored);
+        setCurrentId(active.id);
       } else {
         const s = withDefaultResume(newSession(tRef.current.app.sessionN(1)), libraryRef.current);
         setSessions([s]);
@@ -526,7 +533,12 @@ export function App() {
   // ---- persist sessions (debounced) ----
   useEffect(() => {
     if (!loaded.current) return;
-    const t = setTimeout(() => window.mc.saveSessions({ sessions, currentId }).catch((error) => setKbNotice(String(error))), 400);
+    const restored = restoredSnapshot.current;
+    if (restored?.sessions === sessions && restored.currentId === currentId) return;
+    const t = setTimeout(() => {
+      restoredSnapshot.current = null;
+      void window.mc.saveSessions({ sessions, currentId }).catch((error) => setKbNotice(String(error)));
+    }, 400);
     return () => clearTimeout(t);
   }, [sessions, currentId]);
 
