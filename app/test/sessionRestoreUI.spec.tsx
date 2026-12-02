@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { App } from '../src/App';
@@ -43,7 +43,7 @@ it.each([false, true])('preserves restored BOM bytes through UI initialization a
   const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
   const subscribe = () => () => undefined;
   vi.stubGlobal('mc', {
-    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.load(),
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
     getLibrary: async () => ({ resumeName: '', resumeText: '', resumeSource: '', questions: [] }),
     saveSessions, onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe,
     onShotHotkey: subscribe, onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
@@ -69,4 +69,62 @@ it.each([false, true])('preserves restored BOM bytes through UI initialization a
   await act(async () => vi.advanceTimersByTimeAsync(401));
   expect(saveSessions).toHaveBeenCalledTimes(2);
   expect(new SessionStore(file).load()).toEqual(history);
+});
+
+it.each([[true, false], [true, true], [false, true]])('preserves an existing empty history until first real edit (BOM=%s, default material=%s)', async (bom, hasResume) => {
+  const file = join(dir, 'sessions.json');
+  const json = Buffer.from('{"sessions":[],"currentId":null}');
+  const original = bom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), json]) : json;
+  writeFileSync(file, original);
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  const library = { resumeName: hasResume ? '虚构资料.txt' : '', resumeText: hasResume ? '虚构默认简历' : '', resumeSource: '', questions: [] };
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const subscribe = () => () => undefined;
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => library, saveSessions, onAsrEvent: subscribe, onCaptureTrace: subscribe,
+    onLlmEvent: subscribe, onShotHotkey: subscribe, onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
+  });
+  await act(async () => root.render(<App />));
+  const select = () => container.querySelector<HTMLSelectElement>('select.session-select')!;
+  expect(select().options.length).toBe(1);
+  const firstId = select().value;
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(saveSessions).not.toHaveBeenCalled();
+  expect(readFileSync(file)).toEqual(original);
+  const add = [...container.querySelectorAll('button')].find(button => button.textContent === '＋')!;
+  await act(async () => add.click());
+  expect(select().options.length).toBe(2);
+  await act(async () => vi.advanceTimersByTimeAsync(401));
+  expect(saveSessions).toHaveBeenCalledTimes(1);
+  const saved = new SessionStore(file).load();
+  expect(saved.sessions.map(session => session.id)).toContain(firstId);
+  expect(saved.sessions).toHaveLength(2);
+  expect(saved.currentId).toBe(select().value);
+  expect(saved.sessions[0].resumeText ?? '').toBe(library.resumeText);
+});
+
+
+it('still automatically persists the first session when no history file exists', async () => {
+  const file = join(dir, 'sessions.json');
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const subscribe = () => () => undefined;
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => ({ resumeName: '', resumeText: '', resumeSource: '', questions: [] }),
+    saveSessions, onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe,
+    onShotHotkey: subscribe, onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
+  });
+  expect(existsSync(file)).toBe(false);
+  await act(async () => root.render(<App />));
+  const select = container.querySelector<HTMLSelectElement>('select.session-select')!;
+  expect(select.options.length).toBe(1);
+  await act(async () => vi.advanceTimersByTimeAsync(401));
+  expect(saveSessions).toHaveBeenCalledTimes(1);
+  const saved = new SessionStore(file).load();
+  expect(saved.sessions).toHaveLength(1);
+  expect(saved.currentId).toBe(select.value);
 });

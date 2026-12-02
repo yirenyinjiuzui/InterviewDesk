@@ -237,3 +237,14 @@ it('does not overwrite a BOM backup changed externally after it was read', () =>
   expect(() => store.save(empty)).toThrow(/history changed/i);
   expect(readFileSync(file)).toEqual(edited);
 });
+
+
+it('distinguishes missing history from an existing empty backup in the renderer result', () => {
+  const store = new SessionStore(file);
+  expect(store.loadForRenderer()).toEqual({ ...empty, existingFile: false });
+  const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(empty))]);
+  writeFileSync(file, original);
+  expect(store.loadForRenderer()).toEqual({ ...empty, existingFile: true });
+  expect(readFileSync(file)).toEqual(original);
+  expect(store.load()).toEqual(empty);
+});

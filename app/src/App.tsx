@@ -380,7 +380,7 @@ export function App() {
       setLibrary(savedLibrary);
       setSettings(s);
       answerLangRef.current = s.llm.answerLang;
-      if (f.sessions.length) {
+      if (f.existingFile || f.sessions.length) {
         // heal legacy duplicate segment ids (worker counter used to reset per
         // engine rebuild — translations then landed on multiple bubbles)
         const restored = f.sessions.map((session) =>
