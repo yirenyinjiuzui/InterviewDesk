@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { TextDecoder } from 'node:util';
-import type { SessionsFile } from '../shared/protocol';
+import type { SessionsFile, SessionsLoadResult } from '../shared/protocol';
 
 /** Each renderer edit/delete targets a session ID, so ambiguous IDs are invalid
  * even when the JSON is otherwise readable. Display names and creation times
@@ -40,7 +40,10 @@ export class SessionStore {
       const bytes = readFileSync(this.filePath);
       // Buffer.toString silently replaces malformed bytes. A later save would
       // permanently overwrite the original restored history with replacement text.
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      // A Windows editor may add a UTF-8 BOM to a valid restored backup.
+      // Strip only the leading BOM during decoding, retain the raw bytes
+      // for the on-disk conflict check, and still reject malformed UTF-8.
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       const raw = JSON.parse(text) as Partial<SessionsFile> | null;
       if (!validSessionList(raw?.sessions)) {
         throw new Error('Invalid session history');
@@ -56,6 +59,12 @@ export class SessionStore {
       }
       throw new Error(`无法读取会话历史 / Cannot read session history: ${this.filePath}`);
     }
+  }
+
+  loadForRenderer(): SessionsLoadResult {
+    const history = this.load();
+    // Use the successful read's own snapshot, not a separate file existence check.
+    return { ...history, existingFile: this.lastRead !== null };
   }
 
   save(data: SessionsFile): void {

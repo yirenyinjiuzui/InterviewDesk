@@ -562,6 +562,11 @@ export interface SessionsFile {
   currentId: string | null;
 }
 
+/** IPC load metadata distinguishes an existing empty backup from a new profile. */
+export interface SessionsLoadResult extends SessionsFile {
+  existingFile: boolean;
+}
+
 // ---------- LLM (R4): renderer <-> main ----------
 
 export interface LlmAskPayload {
@@ -642,7 +647,7 @@ export const IPC = {
   knowledgeClear: 'knowledge:clear',
   /** Pick a session document, or read knowledge.md when the user selects 'legacy'. */
   knowledgePick: 'knowledge:pick',
-  /** invoke: () => SessionsFile — load persisted sessions */
+  /** invoke: () => SessionsLoadResult — load persisted sessions */
   sessionsLoad: 'sessions:load',
   /** send: (SessionsFile) — persist sessions (debounced by renderer) */
   sessionsSave: 'sessions:save',
