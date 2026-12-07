@@ -25,6 +25,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const [info, setInfo] = useState<PersonalInfo>(() => structuredClone(current?.personalInfo ?? {}));
   const [questionText, setQuestionText] = useState(library.questions.join('\n'));
   const [search, setSearch] = useState('');
+  const [questionFilter, setQuestionFilter] = useState<'all' | 'ready' | 'outdated' | 'pending'>('all');
   const [answers, setAnswers] = useState<Record<string, InterviewBankAnswer>>(library.answers ?? {});
   const preparing = useRef(false);
   const preparationId = useRef('');
@@ -34,6 +35,19 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const currentAnswer = (question: string, drafts = answers) =>
     answerForMaterial({ answers: drafts, answerHistory: library.answerHistory }, question, materialKey, generalKey);
   const questions = [...new Set(questionText.split('\n').map((q) => q.trim()).filter(Boolean))];
+  const entries = questions.map((question) => {
+    const answer = currentAnswer(question);
+    const status = answer && validAnswerLanguages(answer.english, answer.chinese) ? 'ready'
+      : answers[question] || library.answerHistory?.[question]?.length ? 'outdated' : 'pending';
+    return { question, answer, status } as const;
+  });
+  const filterLabels = {
+    all: zh ? '全部' : 'All', ready: zh ? '已准备' : 'Ready',
+    outdated: zh ? '需重新准备' : 'Outdated', pending: zh ? '待准备' : 'Not ready',
+  };
+  const visibleEntries = entries.filter(({ question, status }) =>
+    (questionFilter === 'all' || status === questionFilter) &&
+    question.toLowerCase().includes(search.trim().toLowerCase()));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const importFile = async (slot: 'resume' | 'jd' | 'legacy') => {
@@ -140,14 +154,22 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         <p className="settings-hint">{zh ? '内置专业知识自动参考。可在面试前准备个人答案；更换 JD 后，标记为“需重新准备”的答案可重新准备。' : 'Technical references are used automatically. Optionally prepare personal answers before the interview and refresh outdated ones after changing the JD.'}</p>
         <div className="library-actions"><button className="btn btn-sm" disabled={busy || !questions.length} onClick={() => void prepareAll()}>{zh ? '准备全部答案' : 'Prepare all answers'}</button>{busy && <button className="btn btn-sm" onClick={stopPreparation}>{zh ? '停止准备' : 'Stop preparation'}</button>}</div>
         <input data-library="search" placeholder={zh ? '搜索题目' : 'Search questions'} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="library-actions">
+          <label>{zh ? '准备状态' : 'Preparation status'} <select data-library="question-filter" aria-label={zh ? '准备状态' : 'Preparation status'} value={questionFilter} onChange={(e) => setQuestionFilter(e.target.value as typeof questionFilter)}>
+            {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((status) => <option key={status} value={status}>
+              {filterLabels[status]} ({status === 'all' ? entries.length : entries.filter((entry) => entry.status === status).length})
+            </option>)}
+          </select></label>
+          <span aria-live="polite">{zh ? `显示 ${visibleEntries.length} / ${entries.length} 道题` : `Showing ${visibleEntries.length} / ${entries.length} questions`}</span>
+        </div>
+
         <details className="material-help"><summary>{zh ? '内置专业知识' : 'Built-in technical reference'} ({technicalKnowledge.length})</summary>
           {technicalKnowledge.filter((entry) => [entry.title, entry.note, ...entry.terms].join(' ').toLowerCase().includes(search.trim().toLowerCase())).map((entry) =>
             <p key={entry.title}><strong>{entry.title}</strong><br />{entry.note}</p>)}
         </details>
-        <div className="library-questions">{questions.filter((q) => q.toLowerCase().includes(search.toLowerCase())).map((question) => {
-          const answer = currentAnswer(question);
+        <div className="library-questions">{visibleEntries.length === 0 && <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>}{visibleEntries.map(({ question, answer, status }) => {
           return <details className="bank-entry" key={question}>
-          <summary>{question}<span>{answer && validAnswerLanguages(answer.english, answer.chinese) ? (zh ? '已准备' : 'Ready') : answers[question] ? (zh ? '需重新准备' : 'Outdated') : (zh ? '待准备' : 'Not ready')}</span></summary>
+          <summary>{question}<span>{filterLabels[status]}</span></summary>
           <label>{zh ? '英文答案' : 'English answer'}<textarea rows={4} data-bank-english={question} disabled={busy} value={answer?.english ?? ''} onChange={(e) => editAnswer(question, 'english', e.target.value)} /></label>
           <label>{zh ? '中文翻译' : 'Chinese translation'}<textarea rows={4} data-bank-chinese={question} disabled={busy} value={answer?.chinese ?? ''} onChange={(e) => editAnswer(question, 'chinese', e.target.value)} /></label>
         </details>; })}</div>
