@@ -248,3 +248,25 @@ it('distinguishes missing history from an existing empty backup in the renderer 
   expect(readFileSync(file)).toEqual(original);
   expect(store.load()).toEqual(empty);
 });
+
+it.each([
+  { turns: [null] },
+  { turns: ['not a record'] },
+  { segments: [null] },
+  { segments: [17] },
+  { scripts: [null] },
+  { scripts: { title: 'not a list' } },
+])('preserves a history with malformed nested records (%j)', (broken) => {
+  const good = { sessions: [{ id: 'A', name: 'Synthetic history', createdAt: 1, turns: [] }], currentId: 'A' };
+  const damaged = { ...good, sessions: [{ ...good.sessions[0], ...broken }] };
+  const raw = Buffer.from(JSON.stringify(damaged));
+  writeFileSync(file, raw);
+  const store = new SessionStore(file);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file)).toEqual(raw);
+  writeFileSync(file, JSON.stringify(good));
+  expect(store.load()).toEqual(good);
+  expect(() => store.save(damaged as unknown as typeof good)).toThrow(/session history/i);
+  expect(store.load()).toEqual(good);
+});

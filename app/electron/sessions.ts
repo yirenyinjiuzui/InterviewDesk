@@ -8,6 +8,12 @@ import { dirname } from 'path';
 import { TextDecoder } from 'node:util';
 import type { SessionsFile, SessionsLoadResult } from '../shared/protocol';
 
+// Legacy fields can be absent, but every present list item must be a record.
+function recordList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item: unknown) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item));
+}
+
 /** Each renderer edit/delete targets a session ID, so ambiguous IDs are invalid
  * even when the JSON is otherwise readable. Display names and creation times
  * are also required by the session selector and library ordering. Never silently
@@ -22,7 +28,8 @@ function validSessionList(sessions: unknown): sessions is SessionsFile['sessions
   return sessions.every((s) => {
     if (!s || typeof s.id !== 'string' || !s.id.trim() || ids.has(s.id) ||
       typeof s.name !== 'string' || typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt) ||
-      !Array.isArray(s.turns) || (s.segments != null && !Array.isArray(s.segments)) ||
+      !recordList(s.turns) || (s.segments != null && !recordList(s.segments)) ||
+      (s.scripts != null && !recordList(s.scripts)) ||
       materialFields.some((key) => s[key] != null && typeof s[key] !== 'string')) return false;
     ids.add(s.id);
     return true;
