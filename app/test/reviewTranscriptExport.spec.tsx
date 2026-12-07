@@ -22,6 +22,10 @@ it('copies original transcript in stored order, labelled UTC, without other mate
   const result = formatReviewTranscript(session, true);
   expect(result).toBe('Synthetic Review A\n会后复盘 · 自动转录原文（UTC 时间，请核对）\n\n[1970-01-01T00:00:01.000Z] 对方: 第一句\n原文\n\n[1970-01-01T00:00:02.000Z] 我: Second sentence');
   expect(formatReviewTranscript({ ...session, segments: [{ ...session.segments![0], speaker: undefined, endTs: NaN }] }, false)).toContain('[Unknown time] Speaker unlabelled:');
+  for (const endTs of [null, undefined, '0', NaN]) {
+    expect(formatReviewTranscript({ ...session, segments: [{ ...session.segments![0], endTs: endTs as number }] }, false)).toContain('[Unknown time]');
+  }
+  expect(formatReviewTranscript({ ...session, segments: [{ ...session.segments![0], endTs: 0 }] }, false)).toContain('[1970-01-01T00:00:00.000Z]');
   expect(() => formatReviewTranscript({ ...session, segments: [{ ...session.segments![0], text: {} as string }] }, true)).toThrow();
 });
 
@@ -29,7 +33,8 @@ it('requires explicit action on a stopped session; failure is visible and retry 
   vi.stubGlobal('React', React);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const readText = vi.fn().mockResolvedValueOnce('Synthetic B prior clipboard').mockResolvedValueOnce(formatReviewTranscript(session, true).replace(/\n/g, '\r\n')).mockRejectedValueOnce(new Error('read denied'));
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText, readText } });
   const original = structuredClone(session);
   const container = document.createElement('div'); document.body.append(container);
   const root = createRoot(container);
@@ -48,7 +53,12 @@ it('requires explicit action on a stopped session; failure is visible and retry 
     expect(container.querySelector('[role="status"]')?.textContent).toContain('未能复制');
     await act(async () => button().click());
     expect(writeText).toHaveBeenLastCalledWith(formatReviewTranscript(session, true));
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('未能确认');
+    await act(async () => button().click());
+    expect(readText).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="status"]')?.textContent).toContain('已复制');
+    await act(async () => button().click());
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('未能确认');
     expect(session).toEqual(original);
     await render(false, { ...session, segments: [] });
     expect(button().disabled).toBe(true);

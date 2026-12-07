@@ -9,7 +9,7 @@ export function formatReviewTranscript(session: StoredSession, zh: boolean): str
     if (typeof segment.text !== 'string') throw new Error(zh ? '历史转录内容异常，请先恢复原记录。' : 'Invalid transcript text; restore the original history first.');
     const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
       segment.speaker === 'them' ? (zh ? '对方' : 'Other') : (zh ? '说话人未标注' : 'Speaker unlabelled');
-    const timestamp = new Date(segment.endTs);
+    const timestamp = new Date(typeof segment.endTs === 'number' ? segment.endTs : NaN);
     const time = Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : (zh ? '时间未知' : 'Unknown time');
     return `[${time}] ${speaker}: ${segment.text}`;
   });
@@ -24,8 +24,19 @@ export function ReviewTranscriptExport({ session, recording }: { session: Stored
     if (recording || busy || !session.segments?.length) return;
     setNotice(''); setBusy(true);
     try {
-      await navigator.clipboard.writeText(formatReviewTranscript(session, zh));
-      setNotice(zh ? '已复制本场转录原文，请仅在获准的地方粘贴。' : 'Transcript copied. Paste only where authorized.');
+      const content = formatReviewTranscript(session, zh);
+      await navigator.clipboard.writeText(content);
+      // Windows can resolve a write while the clipboard remains occupied.
+      // Verify on this explicit copy action only. Do not retain, display or
+      // transmit any prior clipboard content; Windows may normalize newlines.
+      const normalize = (text: string) => text.replace(/\r\n/g, '\n');
+      let verified = false;
+      try {
+        verified = normalize(await navigator.clipboard.readText()) === normalize(content);
+      } catch { /* Reading may fail if another application holds the clipboard. */ }
+      setNotice(verified
+        ? (zh ? '已复制本场转录原文，请仅在获准的地方粘贴。' : 'Transcript copied. Paste only where authorized.')
+        : (zh ? '未能确认复制成功，请勿粘贴旧内容。关闭占用剪贴板的程序后重试。' : 'Copy could not be verified. Do not paste old content; release the clipboard and retry.'));
     } catch {
       setNotice(zh ? '未能复制，请核对转录内容及剪贴板权限后重试。' : 'Copy failed. Check transcript data and clipboard permission, then retry.');
     } finally { setBusy(false); }
