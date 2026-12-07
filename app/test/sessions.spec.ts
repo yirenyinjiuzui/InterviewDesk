@@ -270,3 +270,29 @@ it.each([
   expect(() => store.save(damaged as unknown as typeof good)).toThrow(/session history/i);
   expect(store.load()).toEqual(good);
 });
+
+it.each([
+  { personalInfo: 'not a record' },
+  { personalInfo: [] },
+  { personalInfo: { education: { confirmed: 123, pending: '' } } },
+  { personalInfo: { skills: { confirmed: 'Python' } } },
+  { personalInfo: { availability: { confirmed: '', pending: ['not text'] } } },
+  { personalInfo: { responsibilities: 'not an entry' } },
+])('preserves malformed saved personal preparation fields (%j)', (broken) => {
+  const good = { sessions: [
+    { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], personalInfo: { education: { confirmed: 'Synthetic degree', pending: '' } } },
+    { id: 'B', name: 'Synthetic B', createdAt: 2, turns: [] },
+  ], currentId: 'B' };
+  const damaged = { ...good, sessions: [good.sessions[0], { ...good.sessions[1], ...broken }] };
+  const raw = Buffer.from(JSON.stringify(damaged));
+  writeFileSync(file, raw);
+  const store = new SessionStore(file);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file)).toEqual(raw);
+  writeFileSync(file, JSON.stringify(good));
+  expect(store.load()).toEqual(good);
+  expect(() => store.save(damaged as unknown as typeof good)).toThrow(/session history/i);
+  store.save(good);
+  expect(new SessionStore(file).load()).toEqual(good);
+});
