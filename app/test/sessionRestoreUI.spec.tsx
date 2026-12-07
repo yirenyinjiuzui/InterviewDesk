@@ -128,3 +128,27 @@ it('still automatically persists the first session when no history file exists',
   expect(saved.sessions).toHaveLength(1);
   expect(saved.currentId).toBe(select.value);
 });
+
+it.each([{ turns: [null] }, { segments: [null] }, { scripts: [null] }])('shows recovery and preserves a damaged nested history (%j)', async (broken) => {
+  const file = join(dir, 'sessions.json');
+  const original = Buffer.from(JSON.stringify({ sessions: [
+    { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], ...broken },
+    { id: 'B', name: 'Synthetic B', createdAt: 2, turns: [] },
+  ], currentId: 'A' }));
+  writeFileSync(file, original);
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const subscribe = () => () => undefined;
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => ({ resumeName: '', resumeText: '', resumeSource: '', questions: [] }),
+    saveSessions, onAsrEvent: subscribe, onCaptureTrace: subscribe,
+    onLlmEvent: subscribe, onShotHotkey: subscribe, onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
+  });
+  await act(async () => root.render(<App />));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Cannot read session history');
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(saveSessions).not.toHaveBeenCalled();
+  expect(readFileSync(file)).toEqual(original);
+});
