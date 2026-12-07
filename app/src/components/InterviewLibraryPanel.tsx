@@ -37,8 +37,11 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const questions = [...new Set(questionText.split('\n').map((q) => q.trim()).filter(Boolean))];
   const entries = questions.map((question) => {
     const answer = currentAnswer(question);
-    const status = answer && validAnswerLanguages(answer.english, answer.chinese) ? 'ready'
-      : answers[question] || library.answerHistory?.[question]?.length ? 'outdated' : 'pending';
+    // A draft edit must never remove the textarea being edited. The status
+    // filter reflects saved answers; explicit save/checkpoint updates library.
+    const savedAnswer = currentAnswer(question, library.answers ?? {});
+    const status = savedAnswer && validAnswerLanguages(savedAnswer.english, savedAnswer.chinese) ? 'ready'
+      : library.answers?.[question] || library.answerHistory?.[question]?.length ? 'outdated' : 'pending';
     return { question, answer, status } as const;
   });
   const filterLabels = {
@@ -155,7 +158,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         <div className="library-actions"><button className="btn btn-sm" disabled={busy || !questions.length} onClick={() => void prepareAll()}>{zh ? '准备全部答案' : 'Prepare all answers'}</button>{busy && <button className="btn btn-sm" onClick={stopPreparation}>{zh ? '停止准备' : 'Stop preparation'}</button>}</div>
         <input data-library="search" placeholder={zh ? '搜索题目' : 'Search questions'} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="library-actions">
-          <label>{zh ? '准备状态' : 'Preparation status'} <select data-library="question-filter" aria-label={zh ? '准备状态' : 'Preparation status'} value={questionFilter} onChange={(e) => setQuestionFilter(e.target.value as typeof questionFilter)}>
+          <label>{zh ? '已保存的准备状态' : 'Saved preparation status'} <select data-library="question-filter" aria-label={zh ? '已保存的准备状态' : 'Saved preparation status'} value={questionFilter} onChange={(e) => setQuestionFilter(e.target.value as typeof questionFilter)}>
             {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((status) => <option key={status} value={status}>
               {filterLabels[status]} ({status === 'all' ? entries.length : entries.filter((entry) => entry.status === status).length})
             </option>)}

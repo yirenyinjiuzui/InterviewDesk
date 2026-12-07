@@ -109,4 +109,44 @@ describe('Interview materials import retry', () => {
     expect(callbacks.onApply).not.toHaveBeenCalled();
     expect(container.querySelector<HTMLTextAreaElement>('[data-library="questions"]')!.value).toBe(library.questions.join('\n'));
   });
+
+  it('keeps a pending question mounted while both draft languages are entered and saved', async () => {
+    const question = 'Synthetic practice?';
+    const current = { id: 'A', name: 'Practice', createdAt: 1, turns: [], resumeText: 'Synthetic CV' };
+    const library = {resumeName: '', resumeText: '', resumeSource: '', questions: [question]};
+    const callbacks = { onSave: vi.fn().mockResolvedValue(undefined), onApply: vi.fn().mockResolvedValue(undefined), onClose: vi.fn() };
+    vi.stubGlobal('mc', { llmCancel: vi.fn() });
+    await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel library={library}
+      sessions={[current]} current={current} hasLegacyFile={false} {...callbacks} /></I18nProvider>));
+    await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '题库')!.click());
+    const filter = container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    await act(async () => { filter.value = 'pending'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    const entry = container.querySelector<HTMLDetailsElement>('.bank-entry')!;
+    entry.open = true;
+    const english = entry.querySelector<HTMLTextAreaElement>('[data-bank-english]')!;
+    const chinese = entry.querySelector<HTMLTextAreaElement>('[data-bank-chinese]')!;
+    const input = async (field: HTMLTextAreaElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    english.focus();
+    await input(english, 'I');
+    expect(container.querySelector('.bank-entry')).toBe(entry);
+    expect(document.activeElement).toBe(english);
+    await input(english, 'I practiced with synthetic notes.');
+    chinese.focus();
+    await input(chinese, '我');
+    await input(chinese, '我使用虚构资料进行练习。');
+    expect(entry.open).toBe(true);
+    expect(document.activeElement).toBe(chinese);
+    expect(chinese.value).toBe('我使用虚构资料进行练习。');
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '保存并用于本场')!.click());
+    expect(callbacks.onSave).toHaveBeenCalledWith(expect.objectContaining({ answers: {
+      [question]: expect.objectContaining({english: 'I practiced with synthetic notes.', chinese: '我使用虚构资料进行练习。'})
+    }}));
+  });
+
 });
