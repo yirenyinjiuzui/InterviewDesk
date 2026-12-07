@@ -71,8 +71,9 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     try {
       const savedAnswers = { ...answers };
       for (const question of questions) {
-        const answer = answers[question];
-        const original = library.answers?.[question];
+        // A question title is user text, not an implicit dictionary property.
+        const answer = Object.hasOwn(answers, question) ? answers[question] : undefined;
+        const original = library.answers && Object.hasOwn(library.answers, question) ? library.answers[question] : undefined;
         if (answer?.english.trim() && answer.chinese.trim() && (answer.english !== original?.english || answer.chinese !== original?.chinese)) {
           savedAnswers[question] = parseBankAnswer(bankAnswerText(answer, 'english'), answer.materialKey);
         }

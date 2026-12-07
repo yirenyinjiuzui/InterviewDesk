@@ -180,4 +180,46 @@ describe('Interview materials import retry', () => {
     expect(callbacks.onSave).not.toHaveBeenCalled();
   });
 
+
+  it('saves a no-answer technical question through the panel and preserves it on reopening', async () => {
+    vi.stubGlobal('mc', { llmCancel: vi.fn() });
+    const file = join(dir, 'save-empty-question.sqlite');
+    let store = new InterviewLibraryStore(file);
+    try {
+      store.save({ questions: ['Old question'], answers: {} });
+      const onSave = vi.fn(async (value: import('../shared/protocol').InterviewLibraryUpdate) => { store.save(value); });
+      const onApply = vi.fn().mockResolvedValue(undefined), onClose = vi.fn();
+      const mount = async (key: string) => {
+        await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel key={key} library={store.get()}
+          sessions={[]} hasLegacyFile={false} onSave={onSave} onApply={onApply} onClose={onClose}/></I18nProvider>));
+        await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '题库')!.click());
+      };
+      const save = async () => {
+        await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '保存并用于本场')!.click());
+      };
+      await mount('new');
+      const field = container.querySelector<HTMLTextAreaElement>('[data-library="questions"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'constructor');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(container.querySelector<HTMLTextAreaElement>('[data-bank-english]')?.value).toBe('');
+      expect(container.querySelector<HTMLTextAreaElement>('[data-bank-chinese]')?.value).toBe('');
+      await save();
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledTimes(1);
+      store.close();
+      store = new InterviewLibraryStore(file);
+      expect(store.get().questions).toEqual(['constructor']);
+      expect(Object.keys(store.get().answers ?? {})).toEqual([]);
+      await mount('reopened');
+      expect(container.querySelector('.bank-entry summary')?.textContent).toBe('constructor待准备');
+      await save();
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onClose).toHaveBeenCalledTimes(2);
+      expect(store.get().questions).toEqual(['constructor']);
+      expect(Object.keys(store.get().answers ?? {})).toEqual([]);
+    } finally { store.close(); }
+  });
+
 });
