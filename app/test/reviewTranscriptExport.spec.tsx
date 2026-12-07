@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ReviewTranscriptExport, formatReviewTranscript } from '../src/components/ReviewTranscriptExport';
+import { I18nProvider } from '../src/i18n';
+import type { StoredSession } from '../shared/protocol';
+
+const session: StoredSession = {
+  id: 'synthetic-a', name: 'Synthetic Review A', createdAt: 0,
+  resumeText: 'PRIVATE RESUME', jdText: 'PRIVATE JD',
+  turns: [{ id: 'a', kind: 'free', label: 'Generated question', text: 'GENERATED ANSWER', status: 'done' }],
+  segments: [
+    { id: 1, text: '第一句\n原文', speaker: 'them', startTs: 0, endTs: 1000, translation: 'DO NOT EXPORT TRANSLATION' },
+    { id: 2, text: 'Second sentence', speaker: 'me', startTs: 1000, endTs: 2000 },
+  ],
+};
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it('copies original transcript in stored order, labelled UTC, without other material', () => {
+  const result = formatReviewTranscript(session, true);
+  expect(result).toBe('Synthetic Review A\n会后复盘 · 自动转录原文（UTC 时间，请核对）\n\n[1970-01-01T00:00:01.000Z] 对方: 第一句\n原文\n\n[1970-01-01T00:00:02.000Z] 我: Second sentence');
+  expect(formatReviewTranscript({ ...session, segments: [{ ...session.segments![0], speaker: undefined, endTs: NaN }] }, false)).toContain('[Unknown time] Speaker unlabelled:');
+  expect(() => formatReviewTranscript({ ...session, segments: [{ ...session.segments![0], text: {} as string }] }, true)).toThrow();
+});
+
+it('requires explicit action on a stopped session; failure is visible and retry works', async () => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const original = structuredClone(session);
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  const render = async (recording: boolean, value = session) => {
+    await act(async () => root.render(<I18nProvider lang="zh"><ReviewTranscriptExport session={value} recording={recording}/></I18nProvider>));
+  };
+  try {
+    await render(true);
+    const button = () => container.querySelector('button')!;
+    expect(button().disabled).toBe(true);
+    await act(async () => button().click());
+    expect(writeText).not.toHaveBeenCalled();
+    await render(false);
+    expect(writeText).not.toHaveBeenCalled();
+    await act(async () => button().click());
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('未能复制');
+    await act(async () => button().click());
+    expect(writeText).toHaveBeenLastCalledWith(formatReviewTranscript(session, true));
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('已复制');
+    expect(session).toEqual(original);
+    await render(false, { ...session, segments: [] });
+    expect(button().disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
