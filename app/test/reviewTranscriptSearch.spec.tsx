@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { ReviewTranscriptSearch } from '../src/components/ReviewTranscriptSearch';
+import { I18nProvider } from '../src/i18n';
+import type { StoredSession } from '../shared/protocol';
+
+const session: StoredSession = {
+  id: 'a', name: 'Synthetic A', createdAt: 0, turns: [],
+  resumeText: 'PRIVATE RESUME', jdText: 'PRIVATE JD',
+  segments: [
+    { id: 1, text: '测试 Alpha', speaker: 'me', startTs: 0, endTs: 1000 },
+    { id: 2, text: 'ALPHA 测试', speaker: 'them', startTs: 1000, endTs: 2000 },
+    { id: 3, text: 'unrelated', startTs: 2000, endTs: 3000, translation: 'alpha' },
+  ],
+};
+
+it('searches only the selected stopped session, supports bilingual text, and clears on closing or recording', async () => {
+  vi.stubGlobal('React', React); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const show = vi.fn(function(this: HTMLDialogElement) { this.open = true; });
+  const originalShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: show });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  const render = async (recording: boolean, value = session) => act(async () => root.render(
+    <I18nProvider lang="zh"><ReviewTranscriptSearch key={value.id} session={value} recording={recording}/></I18nProvider>));
+  const search = async (value: string) => act(async () => {
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const click = async (text: string) => act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === text)!.click());
+  const original = structuredClone(session);
+  try {
+    await render(true);
+    expect(container.querySelector('button')).toBeNull();
+    await render(false); await click('复盘：搜索转录');
+    expect(show).toHaveBeenCalledTimes(1);
+    await search('alpha');
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
+    expect(container.textContent).toContain('测试 Alpha');
+    expect(container.textContent).toContain('ALPHA 测试');
+    expect(container.textContent).not.toContain('unrelated');
+    expect(container.textContent).not.toContain('PRIVATE RESUME');
+    await search('测试'); expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
+    await search('missing'); expect(container.querySelector('[role="status"]')?.textContent).toContain('0');
+    await click('关闭'); expect(container.querySelector('dialog')).toBeNull();
+    await click('复盘：搜索转录'); expect(container.querySelector('input')?.value).toBe('');
+    await search('alpha'); await render(true); expect(container.querySelector('dialog')).toBeNull();
+    await render(false); await click('复盘：搜索转录'); expect(container.querySelector('input')?.value).toBe('');
+    await render(false, { ...session, id: 'b', name: 'Synthetic B', segments: [{ id: 1, text: 'Beta', startTs: 1, endTs: 2 }] });
+    await click('复盘：搜索转录'); await search('alpha');
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('0');
+    expect(container.textContent).not.toContain('测试 Alpha');
+    expect(session).toEqual(original);
+    await render(false, { ...session, id: 'large', segments: Array.from({length: 51}, (_, i) => ({
+      id: i+1, text: `Ｆｉｃｔｉｏｎ ${i}`, startTs: i, endTs: i === 50 ? NaN : i,
+    })) });
+    await click('复盘：搜索转录'); await search('fiction');
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('51');
+    expect(container.querySelectorAll('li')).toHaveLength(50);
+    await click('显示更多（已显示 50 / 51）');
+    expect(container.querySelectorAll('li')).toHaveLength(51);
+    expect(container.textContent).toContain('时间未知');
+  } finally {
+    await act(async () => root.unmount()); container.remove(); if (originalShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShow);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals();
+  }
+});
