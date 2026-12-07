@@ -40,8 +40,10 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     // A draft edit must never remove the textarea being edited. The status
     // filter reflects saved answers; explicit save/checkpoint updates library.
     const savedAnswer = currentAnswer(question, library.answers ?? {});
+    const hasSavedAnswer = library.answers != null && Object.hasOwn(library.answers, question) && Boolean(library.answers[question]);
+    const hasHistory = library.answerHistory != null && Object.hasOwn(library.answerHistory, question) && Boolean(library.answerHistory[question]?.length);
     const status = savedAnswer && validAnswerLanguages(savedAnswer.english, savedAnswer.chinese) ? 'ready'
-      : library.answers?.[question] || library.answerHistory?.[question]?.length ? 'outdated' : 'pending';
+      : hasSavedAnswer || hasHistory ? 'outdated' : 'pending';
     return { question, answer, status } as const;
   });
   const filterLabels = {

@@ -9,6 +9,7 @@ import { InterviewLibraryPanel } from '../src/components/InterviewLibraryPanel';
 import { I18nProvider } from '../src/i18n';
 import { readPickedDocument } from '../electron/docparse';
 import { bankMaterialKey } from '../shared/interviewBank';
+import { InterviewLibraryStore } from '../electron/interviewLibrary';
 
 describe('Interview materials import retry', () => {
   let container: HTMLDivElement;
@@ -147,6 +148,36 @@ describe('Interview materials import retry', () => {
     expect(callbacks.onSave).toHaveBeenCalledWith(expect.objectContaining({ answers: {
       [question]: expect.objectContaining({english: 'I practiced with synthetic notes.', chinese: '我使用虚构资料进行练习。'})
     }}));
+  });
+
+
+  it('counts a normal question name independently of inherited dictionary properties, during editing and after SQLite reopen', async () => {
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    vi.stubGlobal('mc', { llmCancel: vi.fn() });
+    const mount = async (library: import('../shared/protocol').InterviewLibrary, key: string) => {
+      await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel key={key} library={library}
+        sessions={[]} hasLegacyFile={false} {...callbacks} /></I18nProvider>));
+      await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '题库')!.click());
+    };
+    const filter = () => container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    const pending = async () => {
+      expect([...filter().options].map(o => o.textContent?.trim())).toEqual(['全部 (1)', '已准备 (0)', '需重新准备 (0)', '待准备 (1)']);
+      await act(async () => { filter().value = 'pending'; filter().dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(container.querySelector('.bank-entry summary')?.textContent).toBe('constructor待准备');
+    };
+    await mount({resumeName: '', resumeText: '', resumeSource: '', questions: [], answers: {}, answerHistory: {}}, 'draft');
+    const field = container.querySelector<HTMLTextAreaElement>('[data-library="questions"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'constructor');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await pending();
+    const database = join(dir, 'questions.sqlite');
+    let store = new InterviewLibraryStore(database);
+    try { store.save({ questions: ['constructor'], answers: {} }); } finally { store.close(); }
+    store = new InterviewLibraryStore(database);
+    try { await mount(store.get(), 'reopened'); await pending(); } finally { store.close(); }
+    expect(callbacks.onSave).not.toHaveBeenCalled();
   });
 
 });
