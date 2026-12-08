@@ -3,6 +3,8 @@ import type { StoredSession } from '../../shared/protocol';
 import { useT } from '../i18n';
 
 const PAGE_SIZE = 50;
+type SpeakerFilter = 'all' | 'me' | 'them' | 'unknown';
+const speakerCategory = (speaker: unknown) => speaker === 'me' || speaker === 'them' ? speaker : 'unknown';
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
 
 /** Manual, local review of the current saved transcript after capture stops. */
@@ -28,9 +30,13 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>('all');
   const needle = normalize(query.trim());
-  const matches = useMemo(() => needle ? (session.segments ?? []).filter(segment =>
-    typeof segment.text === 'string' && normalize(segment.text).includes(needle)) : [], [session.segments, needle]);
+  const hasFilter = !!needle || speakerFilter !== 'all';
+  const matches = useMemo(() => hasFilter ? (session.segments ?? []).filter(segment =>
+    typeof segment.text === 'string' &&
+    (speakerFilter === 'all' || speakerCategory(segment.speaker) === speakerFilter) &&
+    (!needle || normalize(segment.text).includes(needle))) : [], [session.segments, needle, speakerFilter, hasFilter]);
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '本场转录复盘搜索' : 'Search this session transcript'}
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <section className="settings library-panel">
@@ -41,8 +47,16 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       <p>{session.name}</p>
       <p className="settings-hint">{zh ? '仅搜索本场自动转录原文（UTC 时间，请核对）；不会发送查询或修改记录。' : 'Search this session’s machine transcript only (UTC; verify accuracy). No queries are sent or records changed.'}</p>
       <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(PAGE_SIZE); }}/></label>
-      <p role="status">{needle ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
-        (zh ? '输入关键词后显示匹配原文。' : 'Enter a keyword to see matching text.')}</p>
+      <label>{zh ? '说话人' : 'Speaker'}<select value={speakerFilter} onChange={event => {
+        setSpeakerFilter(event.target.value as SpeakerFilter); setLimit(PAGE_SIZE);
+      }}>
+        <option value="all">{zh ? '全部说话人' : 'All speakers'}</option>
+        <option value="me">{zh ? '我' : 'Me'}</option>
+        <option value="them">{zh ? '对方' : 'Other'}</option>
+        <option value="unknown">{zh ? '说话人未标注' : 'Speaker unlabelled'}</option>
+      </select></label>
+      <p role="status">{hasFilter ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
+        (zh ? '输入关键词或选择说话人后显示匹配原文。' : 'Enter a keyword or select a speaker to see matching text.')}</p>
       <ol>{matches.slice(0, limit).map((segment, index) => {
         const date = new Date(typeof segment.endTs === 'number' ? segment.endTs : NaN);
         const time = Number.isFinite(date.getTime()) ? date.toISOString() : (zh ? '时间未知' : 'Unknown time');
