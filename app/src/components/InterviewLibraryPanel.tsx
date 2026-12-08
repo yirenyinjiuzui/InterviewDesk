@@ -13,6 +13,14 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   onClose: () => void;
 }) {
   const t = useT(), zh = t.uiLang === 'zh';
+  // Names alone are not unique: a saved session picker must make otherwise
+  // identical interviews distinguishable without exposing material contents.
+  const sessionDate = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  const materialSourceLabel = (session: StoredSession, index: number) => {
+    const created = new Date(session.createdAt);
+    const date = Number.isFinite(created.getTime()) ? sessionDate.format(created) : (zh ? '时间未知' : 'Unknown time');
+    return [`#${index + 1} ${session.name}`, session.jdName || (session.jdText ? (zh ? '已填写 JD' : 'JD provided') : (zh ? '无岗位资料' : 'No job material')), date].join(' · ');
+  };
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [tab, setTab] = useState('materials');
@@ -25,6 +33,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const [info, setInfo] = useState<PersonalInfo>(() => structuredClone(current?.personalInfo ?? {}));
   const [questionText, setQuestionText] = useState(library.questions.join('\n'));
   const [search, setSearch] = useState('');
+  const [questionFilter, setQuestionFilter] = useState<'all' | 'ready' | 'outdated' | 'pending'>('all');
   const [answers, setAnswers] = useState<Record<string, InterviewBankAnswer>>(library.answers ?? {});
   const preparing = useRef(false);
   const preparationId = useRef('');
@@ -34,6 +43,24 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const currentAnswer = (question: string, drafts = answers) =>
     answerForMaterial({ answers: drafts, answerHistory: library.answerHistory }, question, materialKey, generalKey);
   const questions = [...new Set(questionText.split('\n').map((q) => q.trim()).filter(Boolean))];
+  const entries = questions.map((question) => {
+    const answer = currentAnswer(question);
+    // A draft edit must never remove the textarea being edited. The status
+    // filter reflects saved answers; explicit save/checkpoint updates library.
+    const savedAnswer = currentAnswer(question, library.answers ?? {});
+    const hasSavedAnswer = library.answers != null && Object.hasOwn(library.answers, question) && Boolean(library.answers[question]);
+    const hasHistory = library.answerHistory != null && Object.hasOwn(library.answerHistory, question) && Boolean(library.answerHistory[question]?.length);
+    const status = savedAnswer && validAnswerLanguages(savedAnswer.english, savedAnswer.chinese) ? 'ready'
+      : hasSavedAnswer || hasHistory ? 'outdated' : 'pending';
+    return { question, answer, status } as const;
+  });
+  const filterLabels = {
+    all: zh ? '全部' : 'All', ready: zh ? '已准备' : 'Ready',
+    outdated: zh ? '需重新准备' : 'Outdated', pending: zh ? '待准备' : 'Not ready',
+  };
+  const visibleEntries = entries.filter(({ question, status }) =>
+    (questionFilter === 'all' || status === questionFilter) &&
+    question.toLowerCase().includes(search.trim().toLowerCase()));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const importFile = async (slot: 'resume' | 'jd' | 'legacy') => {
@@ -52,8 +79,9 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     try {
       const savedAnswers = { ...answers };
       for (const question of questions) {
-        const answer = answers[question];
-        const original = library.answers?.[question];
+        // A question title is user text, not an implicit dictionary property.
+        const answer = Object.hasOwn(answers, question) ? answers[question] : undefined;
+        const original = library.answers && Object.hasOwn(library.answers, question) ? library.answers[question] : undefined;
         if (answer?.english.trim() && answer.chinese.trim() && (answer.english !== original?.english || answer.chinese !== original?.chinese)) {
           savedAnswers[question] = parseBankAnswer(bankAnswerText(answer, 'english'), answer.materialKey);
         }
@@ -117,7 +145,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
             <option value="">{zh ? '选择会话' : 'Select session'}</option>
             {(hasLegacyFile || library.resumeSource === LEGACY_GLOBAL_SOURCE) && <option value="legacy-global-resume">{zh ? '导入旧版全局资料（简历）' : 'Import previous global resume'}</option>}
             {library.jdText && <option value="legacy-default-jd">{zh ? '导入旧版默认 JD' : 'Import previous default JD'}</option>}
-            {sessions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {sessions.map((s, index) => <option key={s.id} value={s.id}>{materialSourceLabel(s, index)}</option>)}
           </select>
         </details>
         <div className="library-actions"><strong>{zh ? '简历' : 'Resume'}</strong><button className="btn btn-sm" onClick={() => void importFile('resume')}>{zh ? '导入简历' : 'Import resume'}</button></div>
@@ -140,14 +168,22 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         <p className="settings-hint">{zh ? '内置专业知识自动参考。可在面试前准备个人答案；更换 JD 后，标记为“需重新准备”的答案可重新准备。' : 'Technical references are used automatically. Optionally prepare personal answers before the interview and refresh outdated ones after changing the JD.'}</p>
         <div className="library-actions"><button className="btn btn-sm" disabled={busy || !questions.length} onClick={() => void prepareAll()}>{zh ? '准备全部答案' : 'Prepare all answers'}</button>{busy && <button className="btn btn-sm" onClick={stopPreparation}>{zh ? '停止准备' : 'Stop preparation'}</button>}</div>
         <input data-library="search" placeholder={zh ? '搜索题目' : 'Search questions'} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="library-actions">
+          <label>{zh ? '已保存的准备状态' : 'Saved preparation status'} <select data-library="question-filter" aria-label={zh ? '已保存的准备状态' : 'Saved preparation status'} value={questionFilter} onChange={(e) => setQuestionFilter(e.target.value as typeof questionFilter)}>
+            {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((status) => <option key={status} value={status}>
+              {filterLabels[status]} ({status === 'all' ? entries.length : entries.filter((entry) => entry.status === status).length})
+            </option>)}
+          </select></label>
+          <span aria-live="polite">{zh ? `显示 ${visibleEntries.length} / ${entries.length} 道题` : `Showing ${visibleEntries.length} / ${entries.length} questions`}</span>
+        </div>
+
         <details className="material-help"><summary>{zh ? '内置专业知识' : 'Built-in technical reference'} ({technicalKnowledge.length})</summary>
           {technicalKnowledge.filter((entry) => [entry.title, entry.note, ...entry.terms].join(' ').toLowerCase().includes(search.trim().toLowerCase())).map((entry) =>
             <p key={entry.title}><strong>{entry.title}</strong><br />{entry.note}</p>)}
         </details>
-        <div className="library-questions">{questions.filter((q) => q.toLowerCase().includes(search.toLowerCase())).map((question) => {
-          const answer = currentAnswer(question);
+        <div className="library-questions">{visibleEntries.length === 0 && <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>}{visibleEntries.map(({ question, answer, status }) => {
           return <details className="bank-entry" key={question}>
-          <summary>{question}<span>{answer && validAnswerLanguages(answer.english, answer.chinese) ? (zh ? '已准备' : 'Ready') : answers[question] ? (zh ? '需重新准备' : 'Outdated') : (zh ? '待准备' : 'Not ready')}</span></summary>
+          <summary>{question}<span>{filterLabels[status]}</span></summary>
           <label>{zh ? '英文答案' : 'English answer'}<textarea rows={4} data-bank-english={question} disabled={busy} value={answer?.english ?? ''} onChange={(e) => editAnswer(question, 'english', e.target.value)} /></label>
           <label>{zh ? '中文翻译' : 'Chinese translation'}<textarea rows={4} data-bank-chinese={question} disabled={busy} value={answer?.chinese ?? ''} onChange={(e) => editAnswer(question, 'chinese', e.target.value)} /></label>
         </details>; })}</div>

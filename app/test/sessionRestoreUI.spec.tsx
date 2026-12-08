@@ -162,12 +162,16 @@ it('protects a history whose saved workspace would otherwise hide a session', as
   expect(select.textContent).toContain('Synthetic hidden');
 });
 
-it.each([{ turns: [null] }, { segments: [null] }, { scripts: [null] }])('shows recovery and preserves a damaged nested history (%j)', async (broken) => {
+it.each([
+  ['A', { turns: [null] }], ['A', { segments: [null] }], ['A', { scripts: [null] }],
+  ['A', { segments: [{ id: 1, text: null }] }],
+  ['B', { segments: [{ id: 1, text: 'Original', translation: ['nontext'] }] }],
+])('shows recovery and preserves a damaged nested history (current=%s, %j)', async (currentId, broken) => {
   const file = join(dir, 'sessions.json');
   const original = Buffer.from(JSON.stringify({ sessions: [
     { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], ...broken },
     { id: 'B', name: 'Synthetic B', createdAt: 2, turns: [] },
-  ], currentId: 'A' }));
+  ], currentId }));
   writeFileSync(file, original);
   const store = new SessionStore(file);
   const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();

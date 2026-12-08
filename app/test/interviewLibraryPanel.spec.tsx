@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { InterviewLibraryPanel } from '../src/components/InterviewLibraryPanel';
 import { I18nProvider } from '../src/i18n';
 import { readPickedDocument } from '../electron/docparse';
+import { bankMaterialKey } from '../shared/interviewBank';
+import { InterviewLibraryStore } from '../electron/interviewLibrary';
 
 describe('Interview materials import retry', () => {
   let container: HTMLDivElement;
@@ -72,4 +74,152 @@ describe('Interview materials import retry', () => {
     expect(callbacks.onSave).not.toHaveBeenCalled();
     expect(callbacks.onApply).not.toHaveBeenCalled();
   });
+
+  it('filters preparation status and search without saving or changing the question bank', async () => {
+    const current = { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], resumeText: 'Fictional resume', jdText: 'Fictional role' };
+    const key = bankMaterialKey(current.resumeText, current.jdText);
+    const answer = { english: 'This is a synthetic practice response.', chinese: '这是虚构的练习答案。', materialKey: key };
+    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: ['Alpha ready', 'Beta outdated', 'Gamma pending', 'Alpha history'],
+      answers: { 'Alpha ready': answer, 'Beta outdated': { ...answer, materialKey: 'older' } },
+      answerHistory: { 'Alpha history': [answer] } };
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    vi.stubGlobal('mc', { llmCancel: vi.fn() });
+    await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel library={library}
+      sessions={[current]} current={current} hasLegacyFile={false} {...callbacks} /></I18nProvider>));
+    await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '题库')!.click());
+    const filter = container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    const entries = () => [...container.querySelectorAll('.bank-entry summary')].map(e => e.textContent);
+    expect(entries()).toHaveLength(4);
+    expect([...filter.options].map(o => o.textContent?.trim())).toEqual(['全部 (4)', '已准备 (2)', '需重新准备 (1)', '待准备 (1)']);
+    await act(async () => { filter.value = 'ready'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(entries()).toEqual(['Alpha ready已准备', 'Alpha history已准备']);
+    await act(async () => { filter.value = 'outdated'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(entries()).toEqual(['Beta outdated需重新准备']);
+    await act(async () => { filter.value = 'pending'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(entries()).toEqual(['Gamma pending待准备']);
+    const search = container.querySelector<HTMLInputElement>('[data-library="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '  Alpha  ');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(entries()).toHaveLength(0);
+    expect(container.textContent).toContain('没有符合条件的题目');
+    await act(async () => { filter.value = 'all'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(entries()).toEqual(['Alpha ready已准备', 'Alpha history已准备']);
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLTextAreaElement>('[data-library="questions"]')!.value).toBe(library.questions.join('\n'));
+  });
+
+  it('keeps a pending question mounted while both draft languages are entered and saved', async () => {
+    const question = 'Synthetic practice?';
+    const current = { id: 'A', name: 'Practice', createdAt: 1, turns: [], resumeText: 'Synthetic CV' };
+    const library = {resumeName: '', resumeText: '', resumeSource: '', questions: [question]};
+    const callbacks = { onSave: vi.fn().mockResolvedValue(undefined), onApply: vi.fn().mockResolvedValue(undefined), onClose: vi.fn() };
+    vi.stubGlobal('mc', { llmCancel: vi.fn() });
+    await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel library={library}
+      sessions={[current]} current={current} hasLegacyFile={false} {...callbacks} /></I18nProvider>));
+    await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '题库')!.click());
+    const filter = container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    await act(async () => { filter.value = 'pending'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    const entry = container.querySelector<HTMLDetailsElement>('.bank-entry')!;
+    entry.open = true;
+    const english = entry.querySelector<HTMLTextAreaElement>('[data-bank-english]')!;
+    const chinese = entry.querySelector<HTMLTextAreaElement>('[data-bank-chinese]')!;
+    const input = async (field: HTMLTextAreaElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    english.focus();
+    await input(english, 'I');
+    expect(container.querySelector('.bank-entry')).toBe(entry);
+    expect(document.activeElement).toBe(english);
+    await input(english, 'I practiced with synthetic notes.');
+    chinese.focus();
+    await input(chinese, '我');
+    await input(chinese, '我使用虚构资料进行练习。');
+    expect(entry.open).toBe(true);
+    expect(document.activeElement).toBe(chinese);
+    expect(chinese.value).toBe('我使用虚构资料进行练习。');
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '保存并用于本场')!.click());
+    expect(callbacks.onSave).toHaveBeenCalledWith(expect.objectContaining({ answers: {
+      [question]: expect.objectContaining({english: 'I practiced with synthetic notes.', chinese: '我使用虚构资料进行练习。'})
+    }}));
+  });
+
+
+  it('counts a normal question name independently of inherited dictionary properties, during editing and after SQLite reopen', async () => {
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    vi.stubGlobal('mc', { llmCancel: vi.fn() });
+    const mount = async (library: import('../shared/protocol').InterviewLibrary, key: string) => {
+      await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel key={key} library={library}
+        sessions={[]} hasLegacyFile={false} {...callbacks} /></I18nProvider>));
+      await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '题库')!.click());
+    };
+    const filter = () => container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    const pending = async () => {
+      expect([...filter().options].map(o => o.textContent?.trim())).toEqual(['全部 (1)', '已准备 (0)', '需重新准备 (0)', '待准备 (1)']);
+      await act(async () => { filter().value = 'pending'; filter().dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(container.querySelector('.bank-entry summary')?.textContent).toBe('constructor待准备');
+    };
+    await mount({resumeName: '', resumeText: '', resumeSource: '', questions: [], answers: {}, answerHistory: {}}, 'draft');
+    const field = container.querySelector<HTMLTextAreaElement>('[data-library="questions"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'constructor');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await pending();
+    const database = join(dir, 'questions.sqlite');
+    let store = new InterviewLibraryStore(database);
+    try { store.save({ questions: ['constructor'], answers: {} }); } finally { store.close(); }
+    store = new InterviewLibraryStore(database);
+    try { await mount(store.get(), 'reopened'); await pending(); } finally { store.close(); }
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+  });
+
+
+  it('saves a no-answer technical question through the panel and preserves it on reopening', async () => {
+    vi.stubGlobal('mc', { llmCancel: vi.fn() });
+    const file = join(dir, 'save-empty-question.sqlite');
+    let store = new InterviewLibraryStore(file);
+    try {
+      store.save({ questions: ['Old question'], answers: {} });
+      const onSave = vi.fn(async (value: import('../shared/protocol').InterviewLibraryUpdate) => { store.save(value); });
+      const onApply = vi.fn().mockResolvedValue(undefined), onClose = vi.fn();
+      const mount = async (key: string) => {
+        await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel key={key} library={store.get()}
+          sessions={[]} hasLegacyFile={false} onSave={onSave} onApply={onApply} onClose={onClose}/></I18nProvider>));
+        await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '题库')!.click());
+      };
+      const save = async () => {
+        await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '保存并用于本场')!.click());
+      };
+      await mount('new');
+      const field = container.querySelector<HTMLTextAreaElement>('[data-library="questions"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'constructor');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(container.querySelector<HTMLTextAreaElement>('[data-bank-english]')?.value).toBe('');
+      expect(container.querySelector<HTMLTextAreaElement>('[data-bank-chinese]')?.value).toBe('');
+      await save();
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledTimes(1);
+      store.close();
+      store = new InterviewLibraryStore(file);
+      expect(store.get().questions).toEqual(['constructor']);
+      expect(Object.keys(store.get().answers ?? {})).toEqual([]);
+      await mount('reopened');
+      expect(container.querySelector('.bank-entry summary')?.textContent).toBe('constructor待准备');
+      await save();
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onClose).toHaveBeenCalledTimes(2);
+      expect(store.get().questions).toEqual(['constructor']);
+      expect(Object.keys(store.get().answers ?? {})).toEqual([]);
+    } finally { store.close(); }
+  });
+
 });
