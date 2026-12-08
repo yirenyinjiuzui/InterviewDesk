@@ -59,6 +59,9 @@ function validSessionList(sessions: unknown): sessions is SessionsFile['sessions
       !recordList(s.turns) || !validTranscript(s.segments) ||
       (s.scripts != null && !recordList(s.scripts)) || !validPersonalInfo(s.personalInfo) ||
       materialFields.some((key) => s[key] != null && typeof s[key] !== 'string')) return false;
+    // Unknown workspace values hide the session from both history selectors.
+    // Preserve the backup for explicit repair instead of silently reclassifying it.
+    if (s.workspace != null && s.workspace !== 'interview' && s.workspace !== 'written') return false;
     ids.add(s.id);
     return true;
   });
