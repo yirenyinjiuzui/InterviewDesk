@@ -1,0 +1,61 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { StoredSession } from '../../shared/protocol';
+import { useT } from '../i18n';
+
+const PAGE_SIZE = 50;
+const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
+
+/** Manual, local review of the current saved transcript after capture stops. */
+export function ReviewTranscriptSearch({ session, recording }: { session: StoredSession; recording: boolean }) {
+  if (recording || !session.segments?.length) return null;
+  return <StoppedReview key={session.id} session={session}/>;
+}
+
+function StoppedReview({ session }: { session: StoredSession }) {
+  const { uiLang } = useT(), zh = uiLang === 'zh';
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => { setOpen(false); queueMicrotask(() => trigger.current?.focus()); };
+  return <>
+    <button ref={trigger} className="btn" onClick={() => setOpen(true)}>{zh ? '复盘：搜索转录' : 'Review: search transcript'}</button>
+    {open && <SearchDialog session={session} onClose={close}/>}
+  </>;
+}
+
+function SearchDialog({ session, onClose }: { session: StoredSession; onClose: () => void }) {
+  const { uiLang } = useT(), zh = uiLang === 'zh';
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const needle = normalize(query.trim());
+  const matches = useMemo(() => needle ? (session.segments ?? []).filter(segment =>
+    typeof segment.text === 'string' && normalize(segment.text).includes(needle)) : [], [session.segments, needle]);
+  return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '本场转录复盘搜索' : 'Search this session transcript'}
+    onCancel={event => { event.preventDefault(); onClose(); }}>
+    <section className="settings library-panel">
+      <div className="material-panel-head">
+        <h2>{zh ? '复盘：搜索本场转录' : 'Review: search this transcript'}</h2>
+        <button className="btn" onClick={onClose}>{zh ? '关闭' : 'Close'}</button>
+      </div>
+      <p>{session.name}</p>
+      <p className="settings-hint">{zh ? '仅搜索本场自动转录原文（UTC 时间，请核对）；不会发送查询或修改记录。' : 'Search this session’s machine transcript only (UTC; verify accuracy). No queries are sent or records changed.'}</p>
+      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(PAGE_SIZE); }}/></label>
+      <p role="status">{needle ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
+        (zh ? '输入关键词后显示匹配原文。' : 'Enter a keyword to see matching text.')}</p>
+      <ol>{matches.slice(0, limit).map((segment, index) => {
+        const date = new Date(typeof segment.endTs === 'number' ? segment.endTs : NaN);
+        const time = Number.isFinite(date.getTime()) ? date.toISOString() : (zh ? '时间未知' : 'Unknown time');
+        const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
+          segment.speaker === 'them' ? (zh ? '对方' : 'Other') : (zh ? '说话人未标注' : 'Speaker unlabelled');
+        return <li key={index} className="bank-entry">
+          <div>{time} · {speaker}</div>
+          <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{segment.text}</p>
+        </li>;
+      })}</ol>
+      {matches.length > limit && <button className="btn" onClick={() => setLimit(n => n + PAGE_SIZE)}>
+        {zh ? `显示更多（已显示 ${limit} / ${matches.length}）` : `Show more (${limit} / ${matches.length} shown)`}
+      </button>}
+    </section>
+  </dialog>;
+}
