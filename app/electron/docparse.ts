@@ -44,7 +44,12 @@ export async function extractDocText(filePath: string): Promise<string> {
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
     : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
   try {
-    return normalizeDocText(new TextDecoder(encoding, { fatal: true }).decode(bytes));
+    const decoded = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    // NUL is valid UTF-8, so fatal decoding alone accepts many BOM-less
+    // UTF-16 or binary files as garbled material. Do not guess the encoding
+    // or silently discard bytes; ask the user to re-save as declared text.
+    if (decoded.includes('\u0000')) throw new Error('NUL in decoded text');
+    return normalizeDocText(decoded);
   } catch {
     throw new TextEncodingError('无法识别文本编码，请另存为 UTF-8 或带 BOM 的 UTF-16 后重试。 / Unsupported or damaged text encoding. Save as UTF-8 or BOM-marked UTF-16 and retry.');
   }
