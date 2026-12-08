@@ -43,12 +43,33 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.textContent).toContain('ALPHA 测试');
     expect(container.textContent).not.toContain('unrelated');
     expect(container.textContent).not.toContain('PRIVATE RESUME');
+    const speakerFilter = async (value: string) => act(async () => {
+      const select = container.querySelector<HTMLSelectElement>('select')!;
+      expect(select).not.toBeNull();
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await speakerFilter('me');
+    expect(container.querySelectorAll('li')).toHaveLength(1);
+    expect(container.querySelector('li')?.textContent).toContain('测试 Alpha');
+    await speakerFilter('them');
+    expect(container.querySelectorAll('li')).toHaveLength(1);
+    expect(container.querySelector('li')?.textContent).toContain('ALPHA 测试');
+    await speakerFilter('unknown');
+    expect(container.querySelectorAll('li')).toHaveLength(0); // translation is not searched
+    await search('');
+    expect(container.querySelectorAll('li')).toHaveLength(1);
+    expect(container.querySelector('li')?.textContent).toContain('unrelated');
+    await speakerFilter('all');
+    expect(container.querySelectorAll('li')).toHaveLength(0); // default blank search remains empty
+
     await search('测试'); expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
     await search('missing'); expect(container.querySelector('[role="status"]')?.textContent).toContain('0');
+    await speakerFilter('them');
     await click('关闭'); expect(container.querySelector('dialog')).toBeNull();
-    await click('复盘：搜索转录'); expect(container.querySelector('input')?.value).toBe('');
-    await search('alpha'); await render(true); expect(container.querySelector('dialog')).toBeNull();
-    await render(false); await click('复盘：搜索转录'); expect(container.querySelector('input')?.value).toBe('');
+    await click('复盘：搜索转录'); expect(container.querySelector('input')?.value).toBe(''); expect(container.querySelector('select')?.value).toBe('all');
+    await search('alpha'); await speakerFilter('me'); await render(true); expect(container.querySelector('dialog')).toBeNull();
+    await render(false); await click('复盘：搜索转录'); expect(container.querySelector('input')?.value).toBe(''); expect(container.querySelector('select')?.value).toBe('all');
     await render(false, { ...session, id: 'b', name: 'Synthetic B', segments: [{ id: 1, text: 'Beta', startTs: 1, endTs: 2 }] });
     await click('复盘：搜索转录'); await search('alpha');
     expect(container.querySelector('[role="status"]')?.textContent).toContain('0');
@@ -63,6 +84,11 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     await click('显示更多（已显示 50 / 51）');
     expect(container.querySelectorAll('li')).toHaveLength(51);
     expect(container.textContent).toContain('时间未知');
+    await speakerFilter('me');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    await speakerFilter('unknown');
+    expect(container.querySelectorAll('li')).toHaveLength(50); // changing speaker resets pagination
+
   } finally {
     await act(async () => root.unmount()); container.remove(); if (originalShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShow);
     else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
