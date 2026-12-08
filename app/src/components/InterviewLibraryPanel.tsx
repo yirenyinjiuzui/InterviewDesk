@@ -13,6 +13,14 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   onClose: () => void;
 }) {
   const t = useT(), zh = t.uiLang === 'zh';
+  // Names alone are not unique: a saved session picker must make otherwise
+  // identical interviews distinguishable without exposing material contents.
+  const sessionDate = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  const materialSourceLabel = (session: StoredSession, index: number) => {
+    const created = new Date(session.createdAt);
+    const date = Number.isFinite(created.getTime()) ? sessionDate.format(created) : (zh ? '时间未知' : 'Unknown time');
+    return [`#${index + 1} ${session.name}`, session.jdName || (session.jdText ? (zh ? '已填写 JD' : 'JD provided') : (zh ? '无岗位资料' : 'No job material')), date].join(' · ');
+  };
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [tab, setTab] = useState('materials');
@@ -117,7 +125,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
             <option value="">{zh ? '选择会话' : 'Select session'}</option>
             {(hasLegacyFile || library.resumeSource === LEGACY_GLOBAL_SOURCE) && <option value="legacy-global-resume">{zh ? '导入旧版全局资料（简历）' : 'Import previous global resume'}</option>}
             {library.jdText && <option value="legacy-default-jd">{zh ? '导入旧版默认 JD' : 'Import previous default JD'}</option>}
-            {sessions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {sessions.map((s, index) => <option key={s.id} value={s.id}>{materialSourceLabel(s, index)}</option>)}
           </select>
         </details>
         <div className="library-actions"><strong>{zh ? '简历' : 'Resume'}</strong><button className="btn btn-sm" onClick={() => void importFile('resume')}>{zh ? '导入简历' : 'Import resume'}</button></div>
