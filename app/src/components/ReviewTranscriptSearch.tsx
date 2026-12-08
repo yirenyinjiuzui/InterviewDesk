@@ -30,6 +30,15 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const results = useRef<HTMLOListElement>(null);
+  const revealIndex = useRef<number | null>(null);
+  useEffect(() => {
+    const index = revealIndex.current;
+    revealIndex.current = null;
+    if (index === null) return;
+    const item = results.current?.children.item(index);
+    if (item instanceof HTMLElement) item.focus();
+  }, [limit]);
   const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>('all');
   const needle = normalize(query.trim());
   const hasFilter = !!needle || speakerFilter !== 'all';
@@ -57,17 +66,17 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       </select></label>
       <p role="status">{hasFilter ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
         (zh ? '输入关键词或选择说话人后显示匹配原文。' : 'Enter a keyword or select a speaker to see matching text.')}</p>
-      <ol>{matches.slice(0, limit).map((segment, index) => {
+      <ol ref={results}>{matches.slice(0, limit).map((segment, index) => {
         const date = new Date(typeof segment.endTs === 'number' ? segment.endTs : NaN);
         const time = Number.isFinite(date.getTime()) ? date.toISOString() : (zh ? '时间未知' : 'Unknown time');
         const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
           segment.speaker === 'them' ? (zh ? '对方' : 'Other') : (zh ? '说话人未标注' : 'Speaker unlabelled');
-        return <li key={index} className="bank-entry">
+        return <li key={index} className="bank-entry" tabIndex={-1}>
           <div>{time} · {speaker}</div>
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{segment.text}</p>
         </li>;
       })}</ol>
-      {matches.length > limit && <button className="btn" onClick={() => setLimit(n => n + PAGE_SIZE)}>
+      {matches.length > limit && <button className="btn" onClick={() => { revealIndex.current = limit; setLimit(n => n + PAGE_SIZE); }}>
         {zh ? `显示更多（已显示 ${limit} / ${matches.length}）` : `Show more (${limit} / ${matches.length} shown)`}
       </button>}
     </section>

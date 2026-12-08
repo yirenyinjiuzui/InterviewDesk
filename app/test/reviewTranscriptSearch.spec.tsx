@@ -75,14 +75,23 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.querySelector('[role="status"]')?.textContent).toContain('0');
     expect(container.textContent).not.toContain('测试 Alpha');
     expect(session).toEqual(original);
-    await render(false, { ...session, id: 'large', segments: Array.from({length: 51}, (_, i) => ({
-      id: i+1, text: `Ｆｉｃｔｉｏｎ ${i}`, startTs: i, endTs: i === 50 ? NaN : i,
+    await render(false, { ...session, id: 'large', segments: Array.from({length: 101}, (_, i) => ({
+      id: i+1, text: `Ｆｉｃｔｉｏｎ ${i}`, startTs: i, endTs: i === 100 ? NaN : i,
     })) });
     await click('复盘：搜索转录'); await search('fiction');
-    expect(container.querySelector('[role="status"]')?.textContent).toContain('51');
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('101');
     expect(container.querySelectorAll('li')).toHaveLength(50);
-    await click('显示更多（已显示 50 / 51）');
-    expect(container.querySelectorAll('li')).toHaveLength(51);
+    const more = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!;
+    more('显示更多（已显示 50 / 101）').focus();
+    await click('显示更多（已显示 50 / 101）');
+    expect(container.querySelectorAll('li')).toHaveLength(100);
+    expect(document.activeElement).toBe(container.querySelectorAll('li')[50]);
+    expect(document.activeElement?.getAttribute('tabindex')).toBe('-1');
+    more('显示更多（已显示 100 / 101）').focus();
+    await click('显示更多（已显示 100 / 101）');
+    expect(container.querySelectorAll('li')).toHaveLength(101);
+    expect(document.activeElement).toBe(container.querySelectorAll('li')[100]);
+    expect(more('显示更多（已显示 100 / 101）')).toBeUndefined();
     expect(container.textContent).toContain('时间未知');
     await speakerFilter('me');
     expect(container.querySelectorAll('li')).toHaveLength(0);
