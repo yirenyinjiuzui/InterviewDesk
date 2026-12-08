@@ -254,6 +254,10 @@ it.each([
   { turns: ['not a record'] },
   { segments: [null] },
   { segments: [17] },
+  { segments: [{ id: 1, text: null, startTs: 0, endTs: 1 }] },
+  { segments: [{ id: 1, text: 19, startTs: 0, endTs: 1 }] },
+  { segments: [{ id: 1, text: 'Original', translation: ['Invalid saved translation'], startTs: 0, endTs: 1 }] },
+  { segments: [{ id: 1, startTs: 0, endTs: 1 }] },
   { scripts: [null] },
   { scripts: { title: 'not a list' } },
 ])('preserves a history with malformed nested records (%j)', (broken) => {
@@ -294,5 +298,22 @@ it.each([
   expect(store.load()).toEqual(good);
   expect(() => store.save(damaged as unknown as typeof good)).toThrow(/session history/i);
   store.save(good);
+  expect(new SessionStore(file).load()).toEqual(good);
+});
+
+it('retains original transcript text with optional legacy metadata absent or null', () => {
+  const good = { sessions: [
+    { id: 'A', name: 'Legacy', createdAt: 1, turns: [], segments: [
+      { id: 1, text: '虚构原文', endTs: null, translation: null },
+      { id: 2, text: '', translation: '' },
+    ] },
+    { id: 'B', name: 'No transcript', createdAt: 2, turns: [], segments: null },
+  ], currentId: 'A' };
+  const raw = Buffer.from(JSON.stringify(good));
+  writeFileSync(file, raw);
+  const store = new SessionStore(file);
+  expect(store.load()).toEqual(good);
+  expect(readFileSync(file)).toEqual(raw);
+  store.save(store.load());
   expect(new SessionStore(file).load()).toEqual(good);
 });
