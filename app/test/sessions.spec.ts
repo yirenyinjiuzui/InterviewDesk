@@ -130,6 +130,9 @@ it.each([
   { name: null },
   { createdAt: 'not-a-timestamp' },
   { createdAt: null },
+  { workspace: '' },
+  { workspace: 'archive' },
+  { workspace: 2 },
 ])('protects the history if required session display metadata is invalid (%j)', (broken) => {
   const valid = {
     sessions: [{ id: 'A', name: '面试 A', createdAt: 0, turns: [], kbText: 'Synthetic legacy material' }],
@@ -173,6 +176,21 @@ it.each([
   expect(store.load()).toEqual(valid);
   expect(() => store.save(damaged as unknown as typeof valid)).toThrow(/session history/i);
   expect(new SessionStore(file).load()).toEqual(valid);
+});
+
+
+it('restores explicit interview/written and legacy absent or null workspace metadata', () => {
+  const history = { sessions: [
+    { id: 'A', name: 'Interview', createdAt: 1, turns: [], workspace: 'interview' },
+    { id: 'B', name: 'Written', createdAt: 2, turns: [], workspace: 'written' },
+    { id: 'C', name: 'Legacy', createdAt: 3, turns: [] },
+    { id: 'D', name: 'Legacy null', createdAt: 4, turns: [], workspace: null },
+  ], currentId: 'B' };
+  writeFileSync(file, JSON.stringify(history));
+  const store = new SessionStore(file);
+  expect(store.load()).toEqual(history);
+  store.save(store.load());
+  expect(new SessionStore(file).load()).toEqual(history);
 });
 
 it('retains empty and absent material fields, including old nullable defaults', () => {

@@ -129,6 +129,39 @@ it('still automatically persists the first session when no history file exists',
   expect(saved.currentId).toBe(select.value);
 });
 
+it('protects a history whose saved workspace would otherwise hide a session', async () => {
+  const file = join(dir, 'sessions.json');
+  const history: SessionsFile = { sessions: [
+    { id: 'A', name: 'Synthetic hidden', createdAt: 1, turns: [], workspace: 'archive' as never },
+    { id: 'B', name: 'Synthetic visible', createdAt: 2, turns: [], workspace: 'interview' },
+  ], currentId: 'A' };
+  const original = Buffer.from(JSON.stringify(history));
+  writeFileSync(file, original);
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const subscribe = () => () => undefined;
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => ({ resumeName: '', resumeText: '', resumeSource: '', questions: [] }),
+    saveSessions, onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe,
+    onShotHotkey: subscribe, onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
+  });
+  await act(async () => root.render(<App />));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Cannot read session history');
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(saveSessions).not.toHaveBeenCalled();
+  expect(readFileSync(file)).toEqual(original);
+  await act(async () => root.unmount());
+  history.sessions[0].workspace = 'interview';
+  writeFileSync(file, JSON.stringify(history));
+  root = createRoot(container);
+  await act(async () => root.render(<App />));
+  const select = container.querySelector<HTMLSelectElement>('select.session-select')!;
+  expect(select.value).toBe('A');
+  expect(select.textContent).toContain('Synthetic hidden');
+});
+
 it.each([{ turns: [null] }, { segments: [null] }, { scripts: [null] }])('shows recovery and preserves a damaged nested history (%j)', async (broken) => {
   const file = join(dir, 'sessions.json');
   const original = Buffer.from(JSON.stringify({ sessions: [
