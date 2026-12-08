@@ -14,6 +14,18 @@ function recordList(value: unknown): boolean {
     item !== null && typeof item === 'object' && !Array.isArray(item));
 }
 
+/** Transcript text is required to review the original record. Optional
+ * legacy timing/speaker metadata can be absent; do not coerce damaged text. */
+function validTranscript(value: unknown): boolean {
+  if (value == null) return true;
+  return Array.isArray(value) && value.every((segment: unknown) => {
+    if (!segment || typeof segment !== 'object' || Array.isArray(segment)) return false;
+    const record = segment as Record<string, unknown>;
+    return typeof record.text === 'string' &&
+      (record.translation == null || typeof record.translation === 'string');
+  });
+}
+
 /** Saved preparation facts are optional in old histories. A present entry
  * must contain both text fields; otherwise the preparation panel cannot render it.
  * Never normalize or discard malformed user notes during restoration. */
@@ -44,7 +56,7 @@ function validSessionList(sessions: unknown): sessions is SessionsFile['sessions
   return sessions.every((s) => {
     if (!s || typeof s.id !== 'string' || !s.id.trim() || ids.has(s.id) ||
       typeof s.name !== 'string' || typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt) ||
-      !recordList(s.turns) || (s.segments != null && !recordList(s.segments)) ||
+      !recordList(s.turns) || !validTranscript(s.segments) ||
       (s.scripts != null && !recordList(s.scripts)) || !validPersonalInfo(s.personalInfo) ||
       materialFields.some((key) => s[key] != null && typeof s[key] !== 'string')) return false;
     ids.add(s.id);
