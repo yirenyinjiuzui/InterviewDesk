@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { StoredSession } from '../../shared/protocol';
 import { useT } from '../i18n';
 
@@ -20,12 +20,21 @@ export function ReviewTranscriptExport({ session, recording }: { session: Stored
   const { uiLang } = useT(), zh = uiLang === 'zh';
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const revision = useRef(0);
+  useEffect(() => {
+    setNotice('');
+    // A copy verification applies only to the unchanged stopped transcript.
+    return () => { revision.current++; };
+  }, [session.id, session.name, session.segments, recording]);
   const copy = async () => {
     if (recording || busy || !session.segments?.length) return;
+    const copiedRevision = revision.current;
+    const report = (message: string) => { if (revision.current === copiedRevision) setNotice(message); };
     setNotice(''); setBusy(true);
     try {
       const content = formatReviewTranscript(session, zh);
       await navigator.clipboard.writeText(content);
+      if (revision.current !== copiedRevision) return;
       // Windows can resolve a write while the clipboard remains occupied.
       // Verify on this explicit copy action only. Do not retain, display or
       // transmit any prior clipboard content; Windows may normalize newlines.
@@ -34,17 +43,17 @@ export function ReviewTranscriptExport({ session, recording }: { session: Stored
       try {
         verified = normalize(await navigator.clipboard.readText()) === normalize(content);
       } catch { /* Reading may fail if another application holds the clipboard. */ }
-      setNotice(verified
+      report(verified
         ? (zh ? '已复制本场转录原文，请仅在获准的地方粘贴。' : 'Transcript copied. Paste only where authorized.')
         : (zh ? '未能确认复制成功，请勿粘贴旧内容。关闭占用剪贴板的程序后重试。' : 'Copy could not be verified. Do not paste old content; release the clipboard and retry.'));
     } catch {
-      setNotice(zh ? '未能复制，请核对转录内容及剪贴板权限后重试。' : 'Copy failed. Check transcript data and clipboard permission, then retry.');
+      report(zh ? '未能复制，请核对转录内容及剪贴板权限后重试。' : 'Copy failed. Check transcript data and clipboard permission, then retry.');
     } finally { setBusy(false); }
   };
   return <div>
     <button className="btn" disabled={recording || busy || !session.segments?.length}
       title={zh ? '停止录音后，仅复制本场已保存的转录原文，用于复盘' : 'After stopping recording, copy this session’s saved transcript for review'}
       onClick={() => void copy()}>{zh ? '复盘：复制转录' : 'Review: copy transcript'}</button>
-    {notice && <span role="status" className="settings-hint">{notice}</span>}
+    {!recording && notice && <span role="status" className="settings-hint">{notice}</span>}
   </div>;
 }

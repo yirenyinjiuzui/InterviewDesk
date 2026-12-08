@@ -60,6 +60,24 @@ it('requires explicit action on a stopped session; failure is visible and retry 
     await act(async () => button().click());
     expect(container.querySelector('[role="status"]')?.textContent).toContain('未能确认');
     expect(session).toEqual(original);
+    await render(true);
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    await render(false);
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    readText.mockResolvedValueOnce(formatReviewTranscript(session,true));
+    await act(async () => button().click());
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('已复制');
+    const changed = { ...session, segments: [...session.segments!, { id: 3, text: 'New fictional segment', startTs: 2000, endTs: 3000 }] };
+    await render(false, changed);
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    let release!: () => void;
+    writeText.mockImplementationOnce(() => new Promise<void>(resolve => { release=resolve; }));
+    readText.mockResolvedValueOnce(formatReviewTranscript(changed,true));
+    await act(async () => button().click());
+    await render(true, changed);
+    await act(async () => release());
+    await render(false, changed);
+    expect(container.querySelector('[role="status"]')).toBeNull();
     await render(false, { ...session, segments: [] });
     expect(button().disabled).toBe(true);
   } finally {
