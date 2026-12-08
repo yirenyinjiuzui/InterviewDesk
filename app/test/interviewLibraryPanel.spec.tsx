@@ -79,7 +79,7 @@ describe('Interview materials import retry', () => {
     const current = { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], resumeText: 'Fictional resume', jdText: 'Fictional role' };
     const key = bankMaterialKey(current.resumeText, current.jdText);
     const answer = { english: 'This is a synthetic practice response.', chinese: '这是虚构的练习答案。', materialKey: key };
-    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: ['Alpha ready', 'Beta outdated', 'Gamma pending', 'Alpha history'],
+    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: ['Alpha ready', 'Beta outdated', 'Ｇａｍｍａ pending', 'Alpha history'],
       answers: { 'Alpha ready': answer, 'Beta outdated': { ...answer, materialKey: 'older' } },
       answerHistory: { 'Alpha history': [answer] } };
     const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
@@ -96,16 +96,27 @@ describe('Interview materials import retry', () => {
     await act(async () => { filter.value = 'outdated'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(entries()).toEqual(['Beta outdated需重新准备']);
     await act(async () => { filter.value = 'pending'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(entries()).toEqual(['Gamma pending待准备']);
+    expect(entries()).toEqual(['Ｇａｍｍａ pending待准备']);
     const search = container.querySelector<HTMLInputElement>('[data-library="search"]')!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '  Alpha  ');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '  ＡＬＰＨＡ  ');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(entries()).toHaveLength(0);
     expect(container.textContent).toContain('没有符合条件的题目');
     await act(async () => { filter.value = 'all'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(entries()).toEqual(['Alpha ready已准备', 'Alpha history已准备']);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'gamma');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(entries()).toEqual(['Ｇａｍｍａ pending待准备']);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'ＳＱＬ');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(entries()).toHaveLength(0);
+    expect(container.querySelector('.material-help p strong')?.textContent).toBe('SQL 索引与慢查询');
     expect(callbacks.onSave).not.toHaveBeenCalled();
     expect(callbacks.onApply).not.toHaveBeenCalled();
     expect(container.querySelector<HTMLTextAreaElement>('[data-library="questions"]')!.value).toBe(library.questions.join('\n'));

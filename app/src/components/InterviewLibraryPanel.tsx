@@ -58,9 +58,12 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     all: zh ? '全部' : 'All', ready: zh ? '已准备' : 'Ready',
     outdated: zh ? '需重新准备' : 'Outdated', pending: zh ? '待准备' : 'Not ready',
   };
+  // Normalize the manual search only; original question text and saved keys stay unchanged.
+  const normalizeSearch = (text: string) => text.normalize('NFKC').toLowerCase();
+  const needle = normalizeSearch(search.trim());
   const visibleEntries = entries.filter(({ question, status }) =>
     (questionFilter === 'all' || status === questionFilter) &&
-    question.toLowerCase().includes(search.trim().toLowerCase()));
+    normalizeSearch(question).includes(needle));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const importFile = async (slot: 'resume' | 'jd' | 'legacy') => {
@@ -178,7 +181,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         </div>
 
         <details className="material-help"><summary>{zh ? '内置专业知识' : 'Built-in technical reference'} ({technicalKnowledge.length})</summary>
-          {technicalKnowledge.filter((entry) => [entry.title, entry.note, ...entry.terms].join(' ').toLowerCase().includes(search.trim().toLowerCase())).map((entry) =>
+          {technicalKnowledge.filter((entry) => normalizeSearch([entry.title, entry.note, ...entry.terms].join(' ')).includes(needle)).map((entry) =>
             <p key={entry.title}><strong>{entry.title}</strong><br />{entry.note}</p>)}
         </details>
         <div className="library-questions">{visibleEntries.length === 0 && <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>}{visibleEntries.map(({ question, answer, status }) => {
