@@ -66,6 +66,26 @@ describe('extractDocText (deterministic resume/JD parsing)', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('rejects NUL-containing text rather than importing garbled BOM-less UTF-16 or binary content', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mc-doc-nul-'));
+    try {
+      const plain = 'Synthetic resume / Python';
+      for (const [name, bytes] of [
+        ['no-bom-le.txt', Buffer.from(plain, 'utf16le')],
+        ['no-bom-be.md', Buffer.from(plain, 'utf16le').swap16()],
+        ['binary.txt', Buffer.from([0x61, 0, 0x62, 0])],
+        ['utf32le.txt', Buffer.from([0xff, 0xfe, 0, 0, 0x41, 0, 0, 0])],
+      ] as const) {
+        const file = join(dir, name);
+        writeFileSync(file, bytes);
+        await expect(readPickedDocument(file)).rejects.toThrow(/UTF-8/);
+      }
+      const valid = join(dir, 'valid.txt');
+      writeFileSync(valid, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(plain, 'utf16le')]));
+      expect((await readPickedDocument(valid)).text).toBe(plain);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('advertised extensions match parse support', () => {
     expect(DOC_EXTENSIONS).toEqual(['md', 'markdown', 'txt', 'docx', 'pdf']);
   });
