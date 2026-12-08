@@ -335,3 +335,41 @@ it('retains original transcript text with optional legacy metadata absent or nul
   store.save(store.load());
   expect(new SessionStore(file).load()).toEqual(good);
 });
+
+it.each([
+  { materialSources: 'invalid' }, { materialSources: [] },
+  { materialSources: { resume: {sessionName: ['not text'], copiedAt: 1} } },
+  { materialSources: { jd: {sessionName: 42, copiedAt: 1} } },
+  { materialSources: { personalInfo: {sessionName: 'Synthetic', copiedAt: 'not a timestamp'} } },
+  { materialSources: { jd: {sessionName: 'Synthetic', copiedAt: 1, edited: 'no'} } },
+])('protects malformed saved material provenance (%j)', (broken) => {
+  const good = { sessions: [{id:'A',name:'Synthetic A',createdAt:1,turns:[],materialSources:{
+    resume:{sessionName:'Original materials',copiedAt:1},jd:{sessionName:'Original job',copiedAt:2,edited:true},
+  }},{id:'B',name:'Synthetic B',createdAt:2,turns:[]}],currentId:'B' };
+  const damaged = { ...good, sessions: [{ ...good.sessions[0], ...broken }, good.sessions[1]] };
+  const raw = Buffer.from(JSON.stringify(damaged));
+  writeFileSync(file, raw);
+  const store=new SessionStore(file);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file)).toEqual(raw);
+  writeFileSync(file,JSON.stringify(good));
+  expect(store.load()).toEqual(good);
+  expect(() => store.save(damaged as unknown as typeof good)).toThrow(/session history/i);
+  store.save(good);
+  expect(new SessionStore(file).load()).toEqual(good);
+});
+
+it('preserves absent, null, empty and valid legacy material provenance', () => {
+  const good={sessions:[
+    {id:'A',name:'Absent',createdAt:1,turns:[]},
+    {id:'B',name:'Null',createdAt:2,turns:[],materialSources:null},
+    {id:'C',name:'Empty',createdAt:3,turns:[],materialSources:{}},
+    {id:'D',name:'Valid',createdAt:4,turns:[],materialSources:{jd:{sessionName:'Fictional',copiedAt:1}}},
+  ],currentId:'D'};
+  writeFileSync(file, JSON.stringify(good));
+  const store=new SessionStore(file);
+  expect(store.load()).toEqual(good);
+  store.save(store.load());
+  expect(new SessionStore(file).load()).toEqual(good);
+});
