@@ -42,6 +42,24 @@ function validPersonalInfo(value: unknown): boolean {
   });
 }
 
+/** Material provenance is optional in older histories. If a known source
+ * exists, preserve only structurally readable metadata; refuse damaged history
+ * rather than allowing an edit to overwrite the original source record. */
+function validMaterialSources(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return ['resume', 'jd', 'personalInfo'].every(key => {
+    const entry = record[key];
+    if (entry == null) return true;
+    if (typeof entry !== 'object' || Array.isArray(entry)) return false;
+    const source = entry as Record<string, unknown>;
+    return typeof source.sessionName === 'string' &&
+      typeof source.copiedAt === 'number' && Number.isFinite(source.copiedAt) &&
+      (source.edited == null || typeof source.edited === 'boolean');
+  });
+}
+
 /** Each renderer edit/delete targets a session ID, so ambiguous IDs are invalid
  * even when the JSON is otherwise readable. Display names and creation times
  * are also required by the session selector and library ordering. Never silently
@@ -57,7 +75,7 @@ function validSessionList(sessions: unknown): sessions is SessionsFile['sessions
     if (!s || typeof s.id !== 'string' || !s.id.trim() || ids.has(s.id) ||
       typeof s.name !== 'string' || typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt) ||
       !recordList(s.turns) || !validTranscript(s.segments) ||
-      (s.scripts != null && !recordList(s.scripts)) || !validPersonalInfo(s.personalInfo) ||
+      (s.scripts != null && !recordList(s.scripts)) || !validPersonalInfo(s.personalInfo) || !validMaterialSources(s.materialSources) ||
       materialFields.some((key) => s[key] != null && typeof s[key] !== 'string')) return false;
     // Unknown workspace values hide the session from both history selectors.
     // Preserve the backup for explicit repair instead of silently reclassifying it.
