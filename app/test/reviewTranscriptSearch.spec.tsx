@@ -41,6 +41,17 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(labels()).toEqual(['全部说话人 (3)', '我 (1)', '对方 (1)', '说话人未标注 (1)']);
     expect(container.querySelectorAll('li')).toHaveLength(0);
     await search('alpha');
+    const writeText=vi.fn().mockResolvedValue(undefined);
+    const readText=vi.fn().mockImplementation(async()=>writeText.mock.calls.at(-1)?.[0]??'');
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText,readText}});
+    await click('复制当前显示的 2 段原文');
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied=writeText.mock.calls[0][0];
+    expect(copied).toContain('当前显示的部分原文');
+    expect(copied).toContain('测试 Alpha');
+    expect(copied).toContain('ALPHA 测试');
+    expect(copied).not.toContain('unrelated');
+    expect(copied).not.toContain('PRIVATE RESUME');
     expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
     expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
     expect(container.textContent).toContain('测试 Alpha');
@@ -57,10 +68,17 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
     expect(container.querySelectorAll('li')).toHaveLength(1);
     expect(container.querySelector('li')?.textContent).toContain('测试 Alpha');
+    expect(container.textContent).not.toContain('已复制当前显示的原文');
+    await click('复制当前显示的 1 段原文');
+    expect(writeText.mock.calls.at(-1)?.[0]).not.toContain('ALPHA 测试');
+    readText.mockResolvedValueOnce('old clipboard');
+    await click('复制当前显示的 1 段原文');
+    expect(container.textContent).toContain('未能确认复制成功');
     await speakerFilter('them');
     expect(container.querySelectorAll('li')).toHaveLength(1);
     expect(container.querySelector('li')?.textContent).toContain('ALPHA 测试');
     await speakerFilter('unknown');
+    expect([...container.querySelectorAll('button')].some(b=>b.textContent?.startsWith('复制当前显示的'))).toBe(false);
     expect(container.querySelectorAll('li')).toHaveLength(0); // translation is not searched
     await search('');
     expect(labels()).toEqual(['全部说话人 (3)', '我 (1)', '对方 (1)', '说话人未标注 (1)']);
@@ -88,6 +106,9 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.querySelectorAll('li')).toHaveLength(0);
     await click('浏览全部原文');
     expect(container.querySelectorAll('li')).toHaveLength(50);
+    await click('复制当前显示的 50 段原文');
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain('Ｆｉｃｔｉｏｎ 49');
+    expect(writeText.mock.calls.at(-1)?.[0]).not.toContain('Ｆｉｃｔｉｏｎ 50');
     expect(container.querySelector('[role="status"]')?.textContent).toContain('101');
     await click('显示更多（已显示 50 / 101）');
     expect(container.querySelectorAll('li')).toHaveLength(100);
@@ -136,6 +157,7 @@ it('searches only the selected stopped session, supports bilingual text, and cle
   } finally {
     await act(async () => root.unmount()); container.remove(); if (originalShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShow);
     else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    Reflect.deleteProperty(navigator,'clipboard');
     vi.unstubAllGlobals();
   }
 });

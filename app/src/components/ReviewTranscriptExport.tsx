@@ -4,7 +4,7 @@ import { useT } from '../i18n';
 
 /** Local, manually requested copy of an already saved session's transcript.
  * No answers, resume/JD, settings, or other sessions are included. */
-export function formatReviewTranscript(session: StoredSession, zh: boolean): string {
+export function formatReviewTranscript(session: StoredSession, zh: boolean, visibleOnly = false): string {
   const parts = (session.segments ?? []).map((segment) => {
     if (typeof segment.text !== 'string') throw new Error(zh ? '历史转录内容异常，请先恢复原记录。' : 'Invalid transcript text; restore the original history first.');
     const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
@@ -13,10 +13,10 @@ export function formatReviewTranscript(session: StoredSession, zh: boolean): str
     const time = Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : (zh ? '时间未知' : 'Unknown time');
     return `[${time}] ${speaker}: ${segment.text}`;
   });
-  return [session.name, zh ? '会后复盘 · 自动转录原文（UTC 时间，请核对）' : 'Post-session review · machine transcript (UTC; verify accuracy)', '', parts.join('\n\n')].join('\n');
+  return [session.name, visibleOnly ? (zh ? '会后复盘 · 当前显示的部分原文（自动转录，UTC 时间，请核对）' : 'Post-session review · visible machine transcript excerpt (UTC; verify accuracy)') : (zh ? '会后复盘 · 自动转录原文（UTC 时间，请核对）' : 'Post-session review · machine transcript (UTC; verify accuracy)'), '', parts.join('\n\n')].join('\n');
 }
 
-export function ReviewTranscriptExport({ session, recording }: { session: StoredSession; recording: boolean }) {
+export function ReviewTranscriptExport({ session, recording, visibleOnly = false }: { session: StoredSession; recording: boolean; visibleOnly?: boolean }) {
   const { uiLang } = useT(), zh = uiLang === 'zh';
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -25,14 +25,14 @@ export function ReviewTranscriptExport({ session, recording }: { session: Stored
     setNotice('');
     // A copy verification applies only to the unchanged stopped transcript.
     return () => { revision.current++; };
-  }, [session.id, session.name, session.segments, recording]);
+  }, [session.id, session.name, session.segments, recording, visibleOnly]);
   const copy = async () => {
     if (recording || busy || !session.segments?.length) return;
     const copiedRevision = revision.current;
     const report = (message: string) => { if (revision.current === copiedRevision) setNotice(message); };
     setNotice(''); setBusy(true);
     try {
-      const content = formatReviewTranscript(session, zh);
+      const content = formatReviewTranscript(session, zh, visibleOnly);
       await navigator.clipboard.writeText(content);
       if (revision.current !== copiedRevision) return;
       // Windows can resolve a write while the clipboard remains occupied.
@@ -44,7 +44,7 @@ export function ReviewTranscriptExport({ session, recording }: { session: Stored
         verified = normalize(await navigator.clipboard.readText()) === normalize(content);
       } catch { /* Reading may fail if another application holds the clipboard. */ }
       report(verified
-        ? (zh ? '已复制本场转录原文，请仅在获准的地方粘贴。' : 'Transcript copied. Paste only where authorized.')
+        ? (visibleOnly ? (zh ? '已复制当前显示的原文，请仅在获准的地方粘贴。' : 'Visible excerpt copied. Paste only where authorized.') : (zh ? '已复制本场转录原文，请仅在获准的地方粘贴。' : 'Transcript copied. Paste only where authorized.'))
         : (zh ? '未能确认复制成功，请勿粘贴旧内容。关闭占用剪贴板的程序后重试。' : 'Copy could not be verified. Do not paste old content; release the clipboard and retry.'));
     } catch {
       report(zh ? '未能复制，请核对转录内容及剪贴板权限后重试。' : 'Copy failed. Check transcript data and clipboard permission, then retry.');
@@ -52,8 +52,8 @@ export function ReviewTranscriptExport({ session, recording }: { session: Stored
   };
   return <div>
     <button className="btn" disabled={recording || busy || !session.segments?.length}
-      title={zh ? '停止录音后，仅复制本场已保存的转录原文，用于复盘' : 'After stopping recording, copy this session’s saved transcript for review'}
-      onClick={() => void copy()}>{zh ? '复盘：复制转录' : 'Review: copy transcript'}</button>
+      title={visibleOnly ? (zh ? '仅复制当前显示的本场转录，不含隐藏或未展开段落' : 'Copy only visible transcript segments, not hidden or unrevealed segments') : (zh ? '停止录音后，仅复制本场已保存的转录原文，用于复盘' : 'After stopping recording, copy this session’s saved transcript for review')}
+      onClick={() => void copy()}>{visibleOnly ? (zh ? `复制当前显示的 ${session.segments?.length ?? 0} 段原文` : `Copy ${session.segments?.length ?? 0} visible segments`) : (zh ? '复盘：复制转录' : 'Review: copy transcript')}</button>
     {!recording && notice && <span role="status" className="settings-hint">{notice}</span>}
   </div>;
 }
