@@ -8,6 +8,49 @@ type SpeakerFilter = 'all' | 'me' | 'them' | 'unknown';
 const speakerCategory = (speaker: unknown) => speaker === 'me' || speaker === 'them' ? speaker : 'unknown';
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
 
+// Map normalized search offsets back to original graphemes. Full-width
+// characters, combining marks and ligatures can change UTF-16 length;
+// slicing the normalized string would alter the transcript itself.
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+function highlightedText(text: string, needle: string, allWords: boolean) {
+  if (!needle) return text;
+  const normalized = normalize(text);
+  const starts: number[] = [], ends: number[] = [], parts: string[] = [];
+  for (const { segment, index } of graphemes.segment(text)) {
+    const part = normalize(segment);
+    parts.push(part);
+    for (let i = 0; i < part.length; i++) {
+      starts.push(index);
+      ends.push(index + segment.length);
+    }
+  }
+  // Context-dependent case conversion may differ across grapheme boundaries.
+  // Keep the matching result and original text rather than mark a wrong span.
+  if (parts.join('') !== normalized) return text;
+  const terms = new Set(allWords ? needle.split(/\s+/).filter(Boolean) : [needle]);
+  const ranges: Array<[number, number]> = [];
+  for (const term of terms) {
+    for (let at = normalized.indexOf(term); at !== -1; at = normalized.indexOf(term, at + 1)) {
+      ranges.push([starts[at], ends[at + term.length - 1]]);
+    }
+  }
+  if (!ranges.length) return text;
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: Array<[number, number]> = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+    else merged.push(range);
+  }
+  let previous = 0;
+  return [...merged.flatMap(([start, end]) => {
+    const before = text.slice(previous, start);
+    previous = end;
+    return [before, <mark key={start} className="review-search-hit">{text.slice(start, end)}</mark>];
+  }), text.slice(previous)];
+}
+
+
 /** Manual, local review of the current saved transcript after capture stops. */
 export function ReviewTranscriptSearch({ session, recording }: { session: StoredSession; recording: boolean }) {
   if (recording || !session.segments?.length) return null;
@@ -69,6 +112,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const matches = useMemo(() => hasFilter ? matchingText.filter(segment =>
     speakerFilter === 'all' || speakerCategory(segment.speaker) === speakerFilter) : [], [matchingText, speakerFilter, hasFilter]);
   const visible = useMemo(() => matches.slice(0, limit), [matches, limit]);
+  const highlighted = useMemo(() => visible.map(segment => highlightedText(segment.text, needle, allWords)), [visible, needle, allWords]);
   const originalIndex = useMemo(() => new Map((session.segments ?? []).map((s,i)=>[s,i])), [session.segments]);
   const selected = selecting && selection?.scope === session.segments ? selection?.indexes : undefined;
   const selectedSegments = visible.filter((_, index) => selected?.has(index));
@@ -129,7 +173,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
           <div>{selecting && <input type="checkbox" checked={selected?.has(index) ?? false}
             aria-label={zh ? `选择第 ${index+1} 个显示片段` : `Select displayed segment ${index+1}`}
             onChange={() => toggleSegment(index)}/>} {time} · {speaker}</div>
-          <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{segment.text}</p>
+          <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{highlighted[index]}</p>
           {neighbors.length>0 && <button className="btn btn-sm" data-context="true" aria-expanded={expanded}
             onClick={()=>setContext(expanded?null:{scope:session.segments,index:sourceIndex})}>
             {expanded ? (zh ? '收起前后文' : 'Hide adjacent context') : (zh ? '查看前后文' : 'Show adjacent context')}

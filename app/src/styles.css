@@ -1247,3 +1247,6 @@ body {
 .session-supplement { margin: 8px 0 12px; font-size: 12px; color: var(--text-muted); }
 .session-supplement > summary { cursor: pointer; }
 .session-supplement .personal-category { color: var(--text); }
+
+/* Search highlights are display-only and use the same contrast in both themes. */
+.review-search-hit { background: #f9d96f; color: #262113; border-radius: 2px; }
