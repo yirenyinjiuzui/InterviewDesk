@@ -2,21 +2,30 @@ import { useEffect, useRef, useState } from 'react';
 import type { StoredSession } from '../../shared/protocol';
 import { useT } from '../i18n';
 
+/** Display-only fixed offset; stored timestamps remain UTC epoch milliseconds. */
+export function formatReviewTime(endTs: unknown, zh: boolean, utcPlus8 = false): string {
+  const date = new Date(typeof endTs === 'number' ? endTs : NaN);
+  if (!Number.isFinite(date.getTime())) return zh ? '时间未知' : 'Unknown time';
+  if (!utcPlus8) return date.toISOString();
+  const shifted = new Date(date.getTime() + 8 * 60 * 60 * 1000);
+  return Number.isFinite(shifted.getTime()) ? shifted.toISOString().replace(/Z$/, '+08:00') : (zh ? '时间未知' : 'Unknown time');
+}
+
 /** Local, manually requested copy of an already saved session's transcript.
  * No answers, resume/JD, settings, or other sessions are included. */
-export function formatReviewTranscript(session: StoredSession, zh: boolean, visibleOnly = false): string {
+export function formatReviewTranscript(session: StoredSession, zh: boolean, visibleOnly = false, utcPlus8 = false): string {
   const parts = (session.segments ?? []).map((segment) => {
     if (typeof segment.text !== 'string') throw new Error(zh ? '历史转录内容异常，请先恢复原记录。' : 'Invalid transcript text; restore the original history first.');
     const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
       segment.speaker === 'them' ? (zh ? '对方' : 'Other') : (zh ? '说话人未标注' : 'Speaker unlabelled');
-    const timestamp = new Date(typeof segment.endTs === 'number' ? segment.endTs : NaN);
-    const time = Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : (zh ? '时间未知' : 'Unknown time');
+    const time = formatReviewTime(segment.endTs, zh, utcPlus8);
     return `[${time}] ${speaker}: ${segment.text}`;
   });
-  return [session.name, visibleOnly ? (zh ? '会后复盘 · 当前显示的部分原文（自动转录，UTC 时间，请核对）' : 'Post-session review · visible machine transcript excerpt (UTC; verify accuracy)') : (zh ? '会后复盘 · 自动转录原文（UTC 时间，请核对）' : 'Post-session review · machine transcript (UTC; verify accuracy)'), '', parts.join('\n\n')].join('\n');
+  const zone = utcPlus8 ? 'UTC+08:00' : 'UTC';
+  return [session.name, visibleOnly ? (zh ? `会后复盘 · 当前显示的部分原文（自动转录，${zone} 时间，请核对）` : `Post-session review · visible machine transcript excerpt (${zone}; verify accuracy)`) : (zh ? `会后复盘 · 自动转录原文（${zone} 时间，请核对）` : `Post-session review · machine transcript (${zone}; verify accuracy)`), '', parts.join('\n\n')].join('\n');
 }
 
-export function ReviewTranscriptExport({ session, recording, visibleOnly = false }: { session: StoredSession; recording: boolean; visibleOnly?: boolean }) {
+export function ReviewTranscriptExport({ session, recording, visibleOnly = false, utcPlus8 = false }: { session: StoredSession; recording: boolean; visibleOnly?: boolean; utcPlus8?: boolean }) {
   const { uiLang } = useT(), zh = uiLang === 'zh';
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -25,14 +34,14 @@ export function ReviewTranscriptExport({ session, recording, visibleOnly = false
     setNotice('');
     // A copy verification applies only to the unchanged stopped transcript.
     return () => { revision.current++; };
-  }, [session.id, session.name, session.segments, recording, visibleOnly]);
+  }, [session.id, session.name, session.segments, recording, visibleOnly, utcPlus8]);
   const copy = async () => {
     if (recording || busy || !session.segments?.length) return;
     const copiedRevision = revision.current;
     const report = (message: string) => { if (revision.current === copiedRevision) setNotice(message); };
     setNotice(''); setBusy(true);
     try {
-      const content = formatReviewTranscript(session, zh, visibleOnly);
+      const content = formatReviewTranscript(session, zh, visibleOnly, utcPlus8);
       await navigator.clipboard.writeText(content);
       if (revision.current !== copiedRevision) return;
       // Windows can resolve a write while the clipboard remains occupied.
