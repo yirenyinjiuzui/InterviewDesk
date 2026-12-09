@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { StoredSession } from '../../shared/protocol';
 import { useT } from '../i18n';
-import { ReviewTranscriptExport } from './ReviewTranscriptExport';
+import { ReviewTranscriptExport, formatReviewTime } from './ReviewTranscriptExport';
 
 const PAGE_SIZE = 50;
 type SpeakerFilter = 'all' | 'me' | 'them' | 'unknown';
@@ -31,6 +31,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [query, setQuery] = useState('');
   const [allWords, setAllWords] = useState(false);
+  const [utcPlus8, setUtcPlus8] = useState(false);
   const [browseAll, setBrowseAll] = useState(false);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const results = useRef<HTMLOListElement>(null);
@@ -71,7 +72,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
         <button className="btn" onClick={onClose}>{zh ? '关闭' : 'Close'}</button>
       </div>
       <p>{session.name}</p>
-      <p className="settings-hint">{zh ? '仅搜索本场自动转录原文（UTC 时间，请核对）；不会发送查询或修改记录。' : 'Search this session’s machine transcript only (UTC; verify accuracy). No queries are sent or records changed.'}</p>
+      <p className="settings-hint">{zh ? '仅搜索本场自动转录原文；默认 UTC 时间，可切换显示时区。不会发送查询或修改记录。' : 'Search this session’s machine transcript only; timestamps default to UTC and display can be changed. No queries are sent or records changed.'}</p>
       <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setBrowseAll(false); setLimit(PAGE_SIZE); }}/></label>
       <label><input type="checkbox" checked={allWords} onChange={event => {
         setAllWords(event.target.checked); setBrowseAll(false); setLimit(PAGE_SIZE);
@@ -84,16 +85,16 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
         <option value="them">{zh ? '对方' : 'Other'} ({counts.them})</option>
         <option value="unknown">{zh ? '说话人未标注' : 'Speaker unlabelled'} ({counts.unknown})</option>
       </select></label>
+      <label><input type="checkbox" checked={utcPlus8} onChange={event => setUtcPlus8(event.target.checked)}/> {zh ? '显示 UTC+08:00（北京时间）' : 'Display UTC+08:00 (Beijing time)'}</label>
       {!needle && speakerFilter === 'all' && <button className="btn" aria-pressed={browseAll}
         disabled={!counts.all} onClick={() => { setBrowseAll(value => !value); setLimit(PAGE_SIZE); }}>
         {browseAll ? (zh ? '隐藏全部原文' : 'Hide full transcript') : (zh ? '浏览全部原文' : 'Browse full transcript')}
       </button>}
       <p role="status">{hasFilter ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
         (zh ? '输入关键词、选择说话人或主动浏览全部原文。' : 'Enter a keyword, select a speaker, or choose to browse the full transcript.')}</p>
-      {visible.length > 0 && <ReviewTranscriptExport session={{ ...session, segments: visible }} recording={false} visibleOnly/>}
+      {visible.length > 0 && <ReviewTranscriptExport session={{ ...session, segments: visible }} recording={false} visibleOnly utcPlus8={utcPlus8}/>}
       <ol ref={results}>{visible.map((segment, index) => {
-        const date = new Date(typeof segment.endTs === 'number' ? segment.endTs : NaN);
-        const time = Number.isFinite(date.getTime()) ? date.toISOString() : (zh ? '时间未知' : 'Unknown time');
+        const time = formatReviewTime(segment.endTs, zh, utcPlus8);
         const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
           segment.speaker === 'them' ? (zh ? '对方' : 'Other') : (zh ? '说话人未标注' : 'Speaker unlabelled');
         return <li key={index} className="bank-entry" tabIndex={-1}>
