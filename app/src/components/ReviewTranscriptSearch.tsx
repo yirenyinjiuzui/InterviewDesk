@@ -36,7 +36,9 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [selecting, setSelecting] = useState(false);
   const [selection, setSelection] = useState<{ scope: StoredSession['segments']; indexes: Set<number> } | null>(null);
+  const [context, setContext] = useState<{ scope: StoredSession['segments']; index: number } | null>(null);
   const clearSelection = () => setSelection(null);
+  const clearResultContext = () => { clearSelection(); setContext(null); };
   const results = useRef<HTMLOListElement>(null);
   const revealIndex = useRef<number | null>(null);
   useEffect(() => {
@@ -67,6 +69,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const matches = useMemo(() => hasFilter ? matchingText.filter(segment =>
     speakerFilter === 'all' || speakerCategory(segment.speaker) === speakerFilter) : [], [matchingText, speakerFilter, hasFilter]);
   const visible = useMemo(() => matches.slice(0, limit), [matches, limit]);
+  const originalIndex = useMemo(() => new Map((session.segments ?? []).map((s,i)=>[s,i])), [session.segments]);
   const selected = selecting && selection?.scope === session.segments ? selection?.indexes : undefined;
   const selectedSegments = visible.filter((_, index) => selected?.has(index));
   const toggleSegment = (index: number) => {
@@ -83,12 +86,12 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       </div>
       <p>{session.name}</p>
       <p className="settings-hint">{zh ? '仅搜索本场自动转录原文；默认 UTC 时间，可切换显示时区。不会发送查询或修改记录。' : 'Search this session’s machine transcript only; timestamps default to UTC and display can be changed. No queries are sent or records changed.'}</p>
-      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setBrowseAll(false); setLimit(PAGE_SIZE); clearSelection(); }}/></label>
+      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setBrowseAll(false); setLimit(PAGE_SIZE); clearResultContext(); }}/></label>
       <label><input type="checkbox" checked={allWords} onChange={event => {
-        setAllWords(event.target.checked); setBrowseAll(false); setLimit(PAGE_SIZE); clearSelection();
+        setAllWords(event.target.checked); setBrowseAll(false); setLimit(PAGE_SIZE); clearResultContext();
       }}/> {zh ? '匹配全部关键词（空格分隔，同一段内不限顺序）' : 'Match all words (space-separated, any order within one segment)'}</label>
       <label>{zh ? '说话人' : 'Speaker'}<select value={speakerFilter} onChange={event => {
-        setSpeakerFilter(event.target.value as SpeakerFilter); setBrowseAll(false); setLimit(PAGE_SIZE); clearSelection();
+        setSpeakerFilter(event.target.value as SpeakerFilter); setBrowseAll(false); setLimit(PAGE_SIZE); clearResultContext();
       }}>
         <option value="all">{zh ? '全部说话人' : 'All speakers'} ({counts.all})</option>
         <option value="me">{zh ? '我' : 'Me'} ({counts.me})</option>
@@ -97,11 +100,12 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       </select></label>
       <label><input type="checkbox" checked={utcPlus8} onChange={event => setUtcPlus8(event.target.checked)}/> {zh ? '显示 UTC+08:00（北京时间）' : 'Display UTC+08:00 (Beijing time)'}</label>
       {!needle && speakerFilter === 'all' && <button className="btn" aria-pressed={browseAll}
-        disabled={!counts.all} onClick={() => { setBrowseAll(value => !value); setLimit(PAGE_SIZE); clearSelection(); }}>
+        disabled={!counts.all} onClick={() => { setBrowseAll(value => !value); setLimit(PAGE_SIZE); clearResultContext(); }}>
         {browseAll ? (zh ? '隐藏全部原文' : 'Hide full transcript') : (zh ? '浏览全部原文' : 'Browse full transcript')}
       </button>}
       <p role="status">{hasFilter ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
         (zh ? '输入关键词、选择说话人或主动浏览全部原文。' : 'Enter a keyword, select a speaker, or choose to browse the full transcript.')}</p>
+      {context?.scope===session.segments && <p className="settings-hint">{zh ? '复制按钮仅复制匹配列表中的原文，不额外复制展开的前后文。' : 'The copy button copies results only, not extra adjacent context.'}</p>}
       {visible.length > 0 && <>
         <button className="btn" aria-pressed={selecting} onClick={() => { setSelecting(value => !value); clearSelection(); }}>
           {selecting ? (zh ? '取消选择片段' : 'Cancel segment selection') : (zh ? '选择要复制的片段' : 'Select segments to copy')}
@@ -115,11 +119,28 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
         const time = formatReviewTime(segment.endTs, zh, utcPlus8);
         const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
           segment.speaker === 'them' ? (zh ? '对方' : 'Other') : (zh ? '说话人未标注' : 'Speaker unlabelled');
+        const sourceIndex=originalIndex.get(segment) ?? -1;
+        const neighbors=sourceIndex < 0 ? [] : [sourceIndex-1,sourceIndex+1].flatMap(i=>{
+          const nearby=session.segments?.[i];
+          return nearby && typeof nearby.text==='string' ? [{ nearby, before:i<sourceIndex, index:i }] : [];
+        });
+        const expanded=context?.scope===session.segments && context?.index===sourceIndex;
         return <li key={index} className="bank-entry" tabIndex={-1}>
           <div>{selecting && <input type="checkbox" checked={selected?.has(index) ?? false}
             aria-label={zh ? `选择第 ${index+1} 个显示片段` : `Select displayed segment ${index+1}`}
             onChange={() => toggleSegment(index)}/>} {time} · {speaker}</div>
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{segment.text}</p>
+          {neighbors.length>0 && <button className="btn btn-sm" data-context="true" aria-expanded={expanded}
+            onClick={()=>setContext(expanded?null:{scope:session.segments,index:sourceIndex})}>
+            {expanded ? (zh ? '收起前后文' : 'Hide adjacent context') : (zh ? '查看前后文' : 'Show adjacent context')}
+          </button>}
+          {expanded && <div className="settings-hint">
+            <strong>{zh ? '相邻原文仅供查看，以下区块不会加入复制范围。' : 'Adjacent context is for viewing only; this block is not added to the copy selection.'}</strong>
+            {neighbors.map(({nearby,before,index:i})=><div key={i}>
+              <div>{before ? (zh?'上一段':'Previous segment') : (zh?'下一段':'Next segment')} · {formatReviewTime(nearby.endTs,zh,utcPlus8)} · {nearby.speaker==='me'?(zh?'我':'Me'):nearby.speaker==='them'?(zh?'对方':'Other'):(zh?'说话人未标注':'Speaker unlabelled')}</div>
+              <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{nearby.text}</p>
+            </div>)}
+          </div>}
         </li>;
       })}</ol>
       {matches.length > limit && <button className="btn" onClick={() => { revealIndex.current = limit; setLimit(n => n + PAGE_SIZE); }}>
