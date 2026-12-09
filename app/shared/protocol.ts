@@ -551,6 +551,8 @@ export interface StoredSession {
   jdText?: string;
   /** rolling interview memo (P1): ≤800-char structured summary, async-updated */
   memo?: string;
+  /** User-authored post-session review only; never included in model prompts. */
+  reviewNote?: string;
   showChineseQuestion?: boolean;
   scripts?: StoredScript[];
   personalInfo?: PersonalInfo;

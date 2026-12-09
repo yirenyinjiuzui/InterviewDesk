@@ -34,6 +34,7 @@ import { TranscriptPanel } from './components/TranscriptPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ReviewTranscriptExport } from './components/ReviewTranscriptExport';
 import { ReviewTranscriptSearch } from './components/ReviewTranscriptSearch';
+import { ReviewSessionNote } from './components/ReviewSessionNote';
 import { InterviewLibraryPanel } from './components/InterviewLibraryPanel';
 import { ServiceHealthPanel } from './components/ServiceHealthPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
@@ -126,6 +127,7 @@ export function App() {
   const currentIdRef = useRef<string>('');
   const answerLangRef = useRef<AnswerLang>('chinese');
   const loaded = useRef(false);
+  const reviewNoteSaving = useRef(false);
   // Restoring and normalizing an existing backup is not a user edit.
   const restoredSnapshot = useRef<{ sessions: StoredSession[]; currentId: string } | null>(null);
   const [restoreError, setRestoreError] = useState('');
@@ -534,7 +536,9 @@ export function App() {
 
   // ---- persist sessions (debounced) ----
   useEffect(() => {
-    if (!loaded.current) return;
+    // Explicit review-note saves own the current snapshot until the IPC result.
+    // Avoid a second debounced save of an unconfirmed note.
+    if (!loaded.current || reviewNoteSaving.current) return;
     const restored = restoredSnapshot.current;
     if (restored?.sessions === sessions && restored.currentId === currentId) return;
     const t = setTimeout(() => {
@@ -1023,6 +1027,28 @@ export function App() {
         {workspace === 'interview' && <button className="btn" onClick={() => setShowHealth(true)}>{t.uiLang === 'zh' ? '会前检查' : 'Pre-interview check'}</button>}
         {workspace === 'interview' && current && <ReviewTranscriptExport key={current.id} session={current} recording={capturing || micActive} />}
         {workspace === 'interview' && current && <ReviewTranscriptSearch key={current.id+'-review-search'} session={current} recording={capturing || micActive} />}
+        {workspace === 'interview' && current && <ReviewSessionNote key={current.id+'-review-note'} session={current} recording={capturing || micActive}
+          onSave={async (note) => {
+            if (reviewNoteSaving.current) throw new Error('Review note save in progress');
+            const id = current.id;
+            const previous = sessionsRef.current.find(s => s.id === id)?.reviewNote;
+            reviewNoteSaving.current = true;
+            flushSync(() => patchSession(id, session => ({ ...session, reviewNote: note })));
+            const pending = sessionsRef.current;
+            const selected = currentIdRef.current;
+            try {
+              await window.mc.saveSessions({ sessions: pending, currentId: selected });
+              reviewNoteSaving.current = false;
+              restoredSnapshot.current = null;
+              // Persist unrelated state changes made during the explicit save.
+              if (sessionsRef.current !== pending || currentIdRef.current !== selected) setSessions(list => [...list]);
+            } catch (error) {
+              reviewNoteSaving.current = false;
+              flushSync(() => patchSession(id, session => session.reviewNote === note ? { ...session, reviewNote: previous } : session));
+              throw error;
+            }
+          }} />}
+
       </nav>
 
       {/* grandfathered users (settings.json predates the wizard) get one
