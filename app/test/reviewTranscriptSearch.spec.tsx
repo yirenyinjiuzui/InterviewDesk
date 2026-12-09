@@ -52,6 +52,19 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(copied).toContain('ALPHA 测试');
     expect(copied).not.toContain('unrelated');
     expect(copied).not.toContain('PRIVATE RESUME');
+    const offsetCheckbox=()=>[...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input=>input.parentElement?.textContent?.includes('UTC+08:00'))!;
+    expect(offsetCheckbox().checked).toBe(false);
+    await act(async()=>offsetCheckbox().click());
+    expect(container.querySelector('li')?.textContent).toContain('1970-01-01T08:00:01.000+08:00');
+    expect(container.textContent).not.toContain('已复制当前显示的原文');
+    await click('复制当前显示的 2 段原文');
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain('UTC+08:00');
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain('[1970-01-01T08:00:01.000+08:00]');
+    expect(writeText.mock.calls.at(-1)?.[0]).not.toContain('unrelated');
+    await act(async()=>offsetCheckbox().click());
+    expect(container.querySelector('li')?.textContent).toContain('1970-01-01T00:00:01.000Z');
+    expect(container.textContent).not.toContain('已复制当前显示的原文');
+
     expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
     expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
     expect(container.textContent).toContain('测试 Alpha');
@@ -111,6 +124,7 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.querySelectorAll('li')).toHaveLength(0); // no cross-segment or translation matches
     await click('关闭'); await click('复盘：搜索转录');
     expect(allWords().checked).toBe(false);
+    expect(offsetCheckbox().checked).toBe(false);
     await search('测试'); expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
     await search('missing'); expect(container.querySelector('[role="status"]')?.textContent).toContain('0');
     await speakerFilter('them');

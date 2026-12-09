@@ -29,6 +29,19 @@ it('copies original transcript in stored order, labelled UTC, without other mate
   expect(() => formatReviewTranscript({ ...session, segments: [{ ...session.segments![0], text: {} as string }] }, true)).toThrow();
 });
 
+it('formats explicit UTC+08:00 review times across midnight without changing stored timestamps', () => {
+  const endTs=Date.parse('2026-12-09T18:30:45.123Z');
+  const fixture={ ...session, segments: [{...session.segments![0], endTs}] };
+  expect(formatReviewTranscript(fixture,true,true,true)).toContain('UTC+08:00');
+  expect(formatReviewTranscript(fixture,true,true,true)).toContain('[2026-12-10T02:30:45.123+08:00]');
+  expect(formatReviewTranscript(fixture,false,true,true)).toContain('[2026-12-10T02:30:45.123+08:00]');
+  expect(formatReviewTranscript(fixture,false)).toContain('[2026-12-09T18:30:45.123Z]');
+  expect(fixture.segments[0].endTs).toBe(endTs);
+  for(const invalid of [null,undefined,'0',NaN,Infinity]){
+    expect(formatReviewTranscript({...fixture,segments:[{...fixture.segments[0],endTs:invalid as number}]},false,true,true)).toContain('[Unknown time]');
+  }
+});
+
 it('requires explicit action on a stopped session; failure is visible and retry works', async () => {
   vi.stubGlobal('React', React);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
