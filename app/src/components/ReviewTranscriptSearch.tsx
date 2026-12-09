@@ -34,6 +34,9 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const [utcPlus8, setUtcPlus8] = useState(false);
   const [browseAll, setBrowseAll] = useState(false);
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [selecting, setSelecting] = useState(false);
+  const [selection, setSelection] = useState<{ scope: StoredSession['segments']; indexes: Set<number> } | null>(null);
+  const clearSelection = () => setSelection(null);
   const results = useRef<HTMLOListElement>(null);
   const revealIndex = useRef<number | null>(null);
   useEffect(() => {
@@ -64,6 +67,13 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const matches = useMemo(() => hasFilter ? matchingText.filter(segment =>
     speakerFilter === 'all' || speakerCategory(segment.speaker) === speakerFilter) : [], [matchingText, speakerFilter, hasFilter]);
   const visible = useMemo(() => matches.slice(0, limit), [matches, limit]);
+  const selected = selecting && selection?.scope === session.segments ? selection?.indexes : undefined;
+  const selectedSegments = visible.filter((_, index) => selected?.has(index));
+  const toggleSegment = (index: number) => {
+    const indexes = new Set(selected);
+    if (indexes.has(index)) indexes.delete(index); else indexes.add(index);
+    setSelection({ scope: session.segments, indexes });
+  };
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '本场转录复盘搜索' : 'Search this session transcript'}
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <section className="settings library-panel">
@@ -73,12 +83,12 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       </div>
       <p>{session.name}</p>
       <p className="settings-hint">{zh ? '仅搜索本场自动转录原文；默认 UTC 时间，可切换显示时区。不会发送查询或修改记录。' : 'Search this session’s machine transcript only; timestamps default to UTC and display can be changed. No queries are sent or records changed.'}</p>
-      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setBrowseAll(false); setLimit(PAGE_SIZE); }}/></label>
+      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setBrowseAll(false); setLimit(PAGE_SIZE); clearSelection(); }}/></label>
       <label><input type="checkbox" checked={allWords} onChange={event => {
-        setAllWords(event.target.checked); setBrowseAll(false); setLimit(PAGE_SIZE);
+        setAllWords(event.target.checked); setBrowseAll(false); setLimit(PAGE_SIZE); clearSelection();
       }}/> {zh ? '匹配全部关键词（空格分隔，同一段内不限顺序）' : 'Match all words (space-separated, any order within one segment)'}</label>
       <label>{zh ? '说话人' : 'Speaker'}<select value={speakerFilter} onChange={event => {
-        setSpeakerFilter(event.target.value as SpeakerFilter); setBrowseAll(false); setLimit(PAGE_SIZE);
+        setSpeakerFilter(event.target.value as SpeakerFilter); setBrowseAll(false); setLimit(PAGE_SIZE); clearSelection();
       }}>
         <option value="all">{zh ? '全部说话人' : 'All speakers'} ({counts.all})</option>
         <option value="me">{zh ? '我' : 'Me'} ({counts.me})</option>
@@ -87,18 +97,28 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       </select></label>
       <label><input type="checkbox" checked={utcPlus8} onChange={event => setUtcPlus8(event.target.checked)}/> {zh ? '显示 UTC+08:00（北京时间）' : 'Display UTC+08:00 (Beijing time)'}</label>
       {!needle && speakerFilter === 'all' && <button className="btn" aria-pressed={browseAll}
-        disabled={!counts.all} onClick={() => { setBrowseAll(value => !value); setLimit(PAGE_SIZE); }}>
+        disabled={!counts.all} onClick={() => { setBrowseAll(value => !value); setLimit(PAGE_SIZE); clearSelection(); }}>
         {browseAll ? (zh ? '隐藏全部原文' : 'Hide full transcript') : (zh ? '浏览全部原文' : 'Browse full transcript')}
       </button>}
       <p role="status">{hasFilter ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
         (zh ? '输入关键词、选择说话人或主动浏览全部原文。' : 'Enter a keyword, select a speaker, or choose to browse the full transcript.')}</p>
-      {visible.length > 0 && <ReviewTranscriptExport session={{ ...session, segments: visible }} recording={false} visibleOnly utcPlus8={utcPlus8}/>}
+      {visible.length > 0 && <>
+        <button className="btn" aria-pressed={selecting} onClick={() => { setSelecting(value => !value); clearSelection(); }}>
+          {selecting ? (zh ? '取消选择片段' : 'Cancel segment selection') : (zh ? '选择要复制的片段' : 'Select segments to copy')}
+        </button>
+        {selecting
+          ? (selectedSegments.length ? <ReviewTranscriptExport session={{ ...session, segments: selectedSegments }} recording={false} visibleOnly selectedOnly utcPlus8={utcPlus8}/> :
+            <p className="settings-hint">{zh ? '请勾选要复制的原文片段。' : 'Select the original transcript segments to copy.'}</p>)
+          : <ReviewTranscriptExport session={{ ...session, segments: visible }} recording={false} visibleOnly utcPlus8={utcPlus8}/>}
+      </>}
       <ol ref={results}>{visible.map((segment, index) => {
         const time = formatReviewTime(segment.endTs, zh, utcPlus8);
         const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
           segment.speaker === 'them' ? (zh ? '对方' : 'Other') : (zh ? '说话人未标注' : 'Speaker unlabelled');
         return <li key={index} className="bank-entry" tabIndex={-1}>
-          <div>{time} · {speaker}</div>
+          <div>{selecting && <input type="checkbox" checked={selected?.has(index) ?? false}
+            aria-label={zh ? `选择第 ${index+1} 个显示片段` : `Select displayed segment ${index+1}`}
+            onChange={() => toggleSegment(index)}/>} {time} · {speaker}</div>
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{segment.text}</p>
         </li>;
       })}</ol>
