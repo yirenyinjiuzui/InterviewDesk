@@ -84,7 +84,35 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     await render(false, { ...session, id: 'large', segments: Array.from({length: 101}, (_, i) => ({
       id: i+1, text: `Ｆｉｃｔｉｏｎ ${i}`, startTs: i, endTs: i === 100 ? NaN : i,
     })) });
-    await click('复盘：搜索转录'); await search('fiction');
+    await click('复盘：搜索转录');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    await click('浏览全部原文');
+    expect(container.querySelectorAll('li')).toHaveLength(50);
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('101');
+    await click('显示更多（已显示 50 / 101）');
+    expect(container.querySelectorAll('li')).toHaveLength(100);
+    await click('隐藏全部原文');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    await click('浏览全部原文');
+    expect(container.querySelectorAll('li')).toHaveLength(50);
+    await search('fiction');
+    await search('');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    await click('浏览全部原文');
+    await speakerFilter('unknown');
+    await speakerFilter('all');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    await click('浏览全部原文');
+    await render(true, { ...session, id: 'large', segments: session.segments });
+    expect(container.querySelector('dialog')).toBeNull();
+    await render(false, { ...session, id: 'large', segments: Array.from({length: 101}, (_, i) => ({id:i+1,text:`Ｆｉｃｔｉｏｎ ${i}`,startTs:i,endTs:i===100?NaN:i})) });
+    await click('复盘：搜索转录');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    await click('浏览全部原文');
+    await click('关闭');
+    await click('复盘：搜索转录');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    await search('fiction');
     expect(container.querySelector('[role="status"]')?.textContent).toContain('101');
     expect(labels()).toEqual(['全部说话人 (101)', '我 (0)', '对方 (0)', '说话人未标注 (101)']);
     expect(container.querySelectorAll('li')).toHaveLength(50);

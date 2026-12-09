@@ -29,6 +29,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [query, setQuery] = useState('');
+  const [browseAll, setBrowseAll] = useState(false);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const results = useRef<HTMLOListElement>(null);
   const revealIndex = useRef<number | null>(null);
@@ -41,7 +42,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   }, [limit]);
   const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>('all');
   const needle = normalize(query.trim());
-  const hasFilter = !!needle || speakerFilter !== 'all';
+  const hasFilter = !!needle || speakerFilter !== 'all' || browseAll;
   // Facet counts reflect the keyword across all speakers, not just the
   // currently selected speaker or the first page of results.
   const matchingText = useMemo(() => (session.segments ?? []).filter(segment =>
@@ -62,17 +63,21 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       </div>
       <p>{session.name}</p>
       <p className="settings-hint">{zh ? '仅搜索本场自动转录原文（UTC 时间，请核对）；不会发送查询或修改记录。' : 'Search this session’s machine transcript only (UTC; verify accuracy). No queries are sent or records changed.'}</p>
-      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(PAGE_SIZE); }}/></label>
+      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setBrowseAll(false); setLimit(PAGE_SIZE); }}/></label>
       <label>{zh ? '说话人' : 'Speaker'}<select value={speakerFilter} onChange={event => {
-        setSpeakerFilter(event.target.value as SpeakerFilter); setLimit(PAGE_SIZE);
+        setSpeakerFilter(event.target.value as SpeakerFilter); setBrowseAll(false); setLimit(PAGE_SIZE);
       }}>
         <option value="all">{zh ? '全部说话人' : 'All speakers'} ({counts.all})</option>
         <option value="me">{zh ? '我' : 'Me'} ({counts.me})</option>
         <option value="them">{zh ? '对方' : 'Other'} ({counts.them})</option>
         <option value="unknown">{zh ? '说话人未标注' : 'Speaker unlabelled'} ({counts.unknown})</option>
       </select></label>
+      {!needle && speakerFilter === 'all' && <button className="btn" aria-pressed={browseAll}
+        disabled={!counts.all} onClick={() => { setBrowseAll(value => !value); setLimit(PAGE_SIZE); }}>
+        {browseAll ? (zh ? '隐藏全部原文' : 'Hide full transcript') : (zh ? '浏览全部原文' : 'Browse full transcript')}
+      </button>}
       <p role="status">{hasFilter ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
-        (zh ? '输入关键词或选择说话人后显示匹配原文。' : 'Enter a keyword or select a speaker to see matching text.')}</p>
+        (zh ? '输入关键词、选择说话人或主动浏览全部原文。' : 'Enter a keyword, select a speaker, or choose to browse the full transcript.')}</p>
       <ol ref={results}>{matches.slice(0, limit).map((segment, index) => {
         const date = new Date(typeof segment.endTs === 'number' ? segment.endTs : NaN);
         const time = Number.isFinite(date.getTime()) ? date.toISOString() : (zh ? '时间未知' : 'Unknown time');
