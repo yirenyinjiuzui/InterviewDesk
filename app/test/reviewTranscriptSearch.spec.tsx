@@ -87,6 +87,30 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     await speakerFilter('all');
     expect(container.querySelectorAll('li')).toHaveLength(0); // default blank search remains empty
 
+    // Phrase search is the default; optional all-word search finds the
+    // same words in reverse order within one segment, without changing text.
+    await search('ＡＬＰＨＡ 测试');
+    expect(container.querySelectorAll('li')).toHaveLength(1);
+    expect(container.querySelector('li')?.textContent).toContain('ALPHA 测试');
+    const allWords = () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => allWords().click());
+    expect(container.querySelectorAll('li')).toHaveLength(2);
+    expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
+    await speakerFilter('me');
+    expect(container.querySelectorAll('li')).toHaveLength(1);
+    expect(container.querySelector('li')?.textContent).toContain('测试 Alpha');
+    await click('复制当前显示的 1 段原文');
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain('测试 Alpha');
+    expect(writeText.mock.calls.at(-1)?.[0]).not.toContain('ALPHA 测试');
+    await act(async () => allWords().click());
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    expect(container.textContent).not.toContain('已复制当前显示的原文');
+    await speakerFilter('all');
+    await act(async () => allWords().click());
+    await search('alpha unrelated');
+    expect(container.querySelectorAll('li')).toHaveLength(0); // no cross-segment or translation matches
+    await click('关闭'); await click('复盘：搜索转录');
+    expect(allWords().checked).toBe(false);
     await search('测试'); expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
     await search('missing'); expect(container.querySelector('[role="status"]')?.textContent).toContain('0');
     await speakerFilter('them');
