@@ -65,6 +65,20 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.querySelector('li')?.textContent).toContain('1970-01-01T00:00:01.000Z');
     expect(container.textContent).not.toContain('已复制当前显示的原文');
 
+    await click('选择要复制的片段');
+    const selections=()=>[...container.querySelectorAll<HTMLInputElement>('li input[type="checkbox"]')];
+    expect(selections()).toHaveLength(2);
+    expect([...container.querySelectorAll('button')].some(b=>b.textContent?.startsWith('复制已选'))).toBe(false);
+    await act(async()=>selections()[1].click());
+    await click('复制已选 1 段原文');
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain('已选部分原文');
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain('ALPHA 测试');
+    expect(writeText.mock.calls.at(-1)?.[0]).not.toContain('测试 Alpha');
+    await search('测试');
+    expect(selections().every(input=>!input.checked)).toBe(true);
+    await click('取消选择片段');
+    expect(selections()).toHaveLength(0);
+    await search('alpha');
     expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
     expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
     expect(container.textContent).toContain('测试 Alpha');
@@ -150,6 +164,14 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.querySelector('[role="status"]')?.textContent).toContain('101');
     await click('显示更多（已显示 50 / 101）');
     expect(container.querySelectorAll('li')).toHaveLength(100);
+    await click('选择要复制的片段');
+    await act(async()=>selections()[99].click());
+    await act(async()=>selections()[0].click());
+    await click('复制已选 2 段原文');
+    const selectedCopy=writeText.mock.calls.at(-1)?.[0]??'';
+    expect(selectedCopy.indexOf('Ｆｉｃｔｉｏｎ 0')).toBeLessThan(selectedCopy.indexOf('Ｆｉｃｔｉｏｎ 99'));
+    expect(selectedCopy).not.toContain('Ｆｉｃｔｉｏｎ 49');
+    await click('取消选择片段');
     await click('隐藏全部原文');
     expect(container.querySelectorAll('li')).toHaveLength(0);
     await click('浏览全部原文');
