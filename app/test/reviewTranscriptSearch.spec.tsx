@@ -79,6 +79,25 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     await click('取消选择片段');
     expect(selections()).toHaveLength(0);
     await search('alpha');
+    // Explicit context reveals adjacent original segments only, not extra matches.
+    const contextButton=(index:number)=>container.querySelectorAll('li')[index]?.querySelector<HTMLButtonElement>('button[data-context]')!;
+    expect(container.textContent).not.toContain('unrelated');
+    await act(async()=>contextButton(1).click());
+    expect(container.textContent).toContain('unrelated');
+    expect(container.textContent).toContain('仅供查看');
+    expect(container.querySelectorAll('li')).toHaveLength(2);
+    await click('复制当前显示的 2 段原文');
+    expect(writeText.mock.calls.at(-1)?.[0]).not.toContain('unrelated');
+    await act(async()=>contextButton(1).click());
+    expect(container.textContent).not.toContain('unrelated');
+    await act(async()=>contextButton(0).click());
+    expect(container.textContent).not.toContain('上一段');
+    expect(container.textContent).toContain('下一段');
+    await search('ALPHA 测试');
+    expect(container.textContent).not.toContain('仅供查看');
+    expect(container.textContent).not.toContain('unrelated');
+    await search('alpha');
+
     expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
     expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
     expect(container.textContent).toContain('测试 Alpha');
