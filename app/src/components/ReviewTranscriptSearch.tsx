@@ -42,10 +42,17 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>('all');
   const needle = normalize(query.trim());
   const hasFilter = !!needle || speakerFilter !== 'all';
-  const matches = useMemo(() => hasFilter ? (session.segments ?? []).filter(segment =>
-    typeof segment.text === 'string' &&
-    (speakerFilter === 'all' || speakerCategory(segment.speaker) === speakerFilter) &&
-    (!needle || normalize(segment.text).includes(needle))) : [], [session.segments, needle, speakerFilter, hasFilter]);
+  // Facet counts reflect the keyword across all speakers, not just the
+  // currently selected speaker or the first page of results.
+  const matchingText = useMemo(() => (session.segments ?? []).filter(segment =>
+    typeof segment.text === 'string' && (!needle || normalize(segment.text).includes(needle))), [session.segments, needle]);
+  const counts = useMemo(() => {
+    const result = { all: matchingText.length, me: 0, them: 0, unknown: 0 };
+    for (const segment of matchingText) result[speakerCategory(segment.speaker)]++;
+    return result;
+  }, [matchingText]);
+  const matches = useMemo(() => hasFilter ? matchingText.filter(segment =>
+    speakerFilter === 'all' || speakerCategory(segment.speaker) === speakerFilter) : [], [matchingText, speakerFilter, hasFilter]);
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '本场转录复盘搜索' : 'Search this session transcript'}
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <section className="settings library-panel">
@@ -59,10 +66,10 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       <label>{zh ? '说话人' : 'Speaker'}<select value={speakerFilter} onChange={event => {
         setSpeakerFilter(event.target.value as SpeakerFilter); setLimit(PAGE_SIZE);
       }}>
-        <option value="all">{zh ? '全部说话人' : 'All speakers'}</option>
-        <option value="me">{zh ? '我' : 'Me'}</option>
-        <option value="them">{zh ? '对方' : 'Other'}</option>
-        <option value="unknown">{zh ? '说话人未标注' : 'Speaker unlabelled'}</option>
+        <option value="all">{zh ? '全部说话人' : 'All speakers'} ({counts.all})</option>
+        <option value="me">{zh ? '我' : 'Me'} ({counts.me})</option>
+        <option value="them">{zh ? '对方' : 'Other'} ({counts.them})</option>
+        <option value="unknown">{zh ? '说话人未标注' : 'Speaker unlabelled'} ({counts.unknown})</option>
       </select></label>
       <p role="status">{hasFilter ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
         (zh ? '输入关键词或选择说话人后显示匹配原文。' : 'Enter a keyword or select a speaker to see matching text.')}</p>
