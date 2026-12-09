@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { StoredSession } from '../../shared/protocol';
 import { useT } from '../i18n';
+import { ReviewTranscriptExport } from './ReviewTranscriptExport';
 
 const PAGE_SIZE = 50;
 type SpeakerFilter = 'all' | 'me' | 'them' | 'unknown';
@@ -54,6 +55,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   }, [matchingText]);
   const matches = useMemo(() => hasFilter ? matchingText.filter(segment =>
     speakerFilter === 'all' || speakerCategory(segment.speaker) === speakerFilter) : [], [matchingText, speakerFilter, hasFilter]);
+  const visible = useMemo(() => matches.slice(0, limit), [matches, limit]);
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '本场转录复盘搜索' : 'Search this session transcript'}
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <section className="settings library-panel">
@@ -78,7 +80,8 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       </button>}
       <p role="status">{hasFilter ? (zh ? `匹配 ${matches.length} 段原文` : `${matches.length} matching segments`) :
         (zh ? '输入关键词、选择说话人或主动浏览全部原文。' : 'Enter a keyword, select a speaker, or choose to browse the full transcript.')}</p>
-      <ol ref={results}>{matches.slice(0, limit).map((segment, index) => {
+      {visible.length > 0 && <ReviewTranscriptExport session={{ ...session, segments: visible }} recording={false} visibleOnly/>}
+      <ol ref={results}>{visible.map((segment, index) => {
         const date = new Date(typeof segment.endTs === 'number' ? segment.endTs : NaN);
         const time = Number.isFinite(date.getTime()) ? date.toISOString() : (zh ? '时间未知' : 'Unknown time');
         const speaker = segment.speaker === 'me' ? (zh ? '我' : 'Me') :
