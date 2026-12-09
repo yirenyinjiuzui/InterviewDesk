@@ -37,7 +37,11 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.querySelector('button')).toBeNull();
     await render(false); await click('复盘：搜索转录');
     expect(show).toHaveBeenCalledTimes(1);
+    const labels = () => [...container.querySelectorAll('select option')].map(el => el.textContent);
+    expect(labels()).toEqual(['全部说话人 (3)', '我 (1)', '对方 (1)', '说话人未标注 (1)']);
+    expect(container.querySelectorAll('li')).toHaveLength(0);
     await search('alpha');
+    expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
     expect(container.querySelector('[role="status"]')?.textContent).toContain('2');
     expect(container.textContent).toContain('测试 Alpha');
     expect(container.textContent).toContain('ALPHA 测试');
@@ -50,6 +54,7 @@ it('searches only the selected stopped session, supports bilingual text, and cle
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await speakerFilter('me');
+    expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
     expect(container.querySelectorAll('li')).toHaveLength(1);
     expect(container.querySelector('li')?.textContent).toContain('测试 Alpha');
     await speakerFilter('them');
@@ -58,6 +63,7 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     await speakerFilter('unknown');
     expect(container.querySelectorAll('li')).toHaveLength(0); // translation is not searched
     await search('');
+    expect(labels()).toEqual(['全部说话人 (3)', '我 (1)', '对方 (1)', '说话人未标注 (1)']);
     expect(container.querySelectorAll('li')).toHaveLength(1);
     expect(container.querySelector('li')?.textContent).toContain('unrelated');
     await speakerFilter('all');
@@ -80,6 +86,7 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     })) });
     await click('复盘：搜索转录'); await search('fiction');
     expect(container.querySelector('[role="status"]')?.textContent).toContain('101');
+    expect(labels()).toEqual(['全部说话人 (101)', '我 (0)', '对方 (0)', '说话人未标注 (101)']);
     expect(container.querySelectorAll('li')).toHaveLength(50);
     const more = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!;
     more('显示更多（已显示 50 / 101）').focus();
