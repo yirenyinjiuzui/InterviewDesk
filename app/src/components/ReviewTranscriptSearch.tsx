@@ -30,6 +30,7 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [query, setQuery] = useState('');
+  const [allWords, setAllWords] = useState(false);
   const [browseAll, setBrowseAll] = useState(false);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const results = useRef<HTMLOListElement>(null);
@@ -42,12 +43,18 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
     if (item instanceof HTMLElement) item.focus();
   }, [limit]);
   const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>('all');
-  const needle = normalize(query.trim());
+  const needle = normalize(query).trim();
   const hasFilter = !!needle || speakerFilter !== 'all' || browseAll;
   // Facet counts reflect the keyword across all speakers, not just the
   // currently selected speaker or the first page of results.
-  const matchingText = useMemo(() => (session.segments ?? []).filter(segment =>
-    typeof segment.text === 'string' && (!needle || normalize(segment.text).includes(needle))), [session.segments, needle]);
+  const matchingText = useMemo(() => {
+    const terms = allWords ? needle.split(/\s+/).filter(Boolean) : [needle];
+    return (session.segments ?? []).filter(segment => {
+      if (typeof segment.text !== 'string') return false;
+      const text = normalize(segment.text);
+      return terms.every(term => text.includes(term));
+    });
+  }, [session.segments, needle, allWords]);
   const counts = useMemo(() => {
     const result = { all: matchingText.length, me: 0, them: 0, unknown: 0 };
     for (const segment of matchingText) result[speakerCategory(segment.speaker)]++;
@@ -66,6 +73,9 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       <p>{session.name}</p>
       <p className="settings-hint">{zh ? '仅搜索本场自动转录原文（UTC 时间，请核对）；不会发送查询或修改记录。' : 'Search this session’s machine transcript only (UTC; verify accuracy). No queries are sent or records changed.'}</p>
       <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setBrowseAll(false); setLimit(PAGE_SIZE); }}/></label>
+      <label><input type="checkbox" checked={allWords} onChange={event => {
+        setAllWords(event.target.checked); setBrowseAll(false); setLimit(PAGE_SIZE);
+      }}/> {zh ? '匹配全部关键词（空格分隔，同一段内不限顺序）' : 'Match all words (space-separated, any order within one segment)'}</label>
       <label>{zh ? '说话人' : 'Speaker'}<select value={speakerFilter} onChange={event => {
         setSpeakerFilter(event.target.value as SpeakerFilter); setBrowseAll(false); setLimit(PAGE_SIZE);
       }}>
