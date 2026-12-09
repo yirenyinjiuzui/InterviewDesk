@@ -166,6 +166,8 @@ it.each([
   ['A', { turns: [null] }], ['A', { segments: [null] }], ['A', { scripts: [null] }],
   ['A', { segments: [{ id: 1, text: null }] }],
   ['B', { segments: [{ id: 1, text: 'Original', translation: ['nontext'] }] }],
+  ['A', { materialSources: {resume:{sessionName:42,copiedAt:1}} }],
+  ['B', { materialSources: {jd:{sessionName:'Synthetic',copiedAt:'bad'}} }],
 ])('shows recovery and preserves a damaged nested history (current=%s, %j)', async (currentId, broken) => {
   const file = join(dir, 'sessions.json');
   const original = Buffer.from(JSON.stringify({ sessions: [
