@@ -34,6 +34,7 @@ import { TranscriptPanel } from './components/TranscriptPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ReviewTranscriptExport } from './components/ReviewTranscriptExport';
 import { ReviewTranscriptSearch } from './components/ReviewTranscriptSearch';
+import { ReviewSessionNote, type ReviewNoteDraft } from './components/ReviewSessionNote';
 import { InterviewLibraryPanel } from './components/InterviewLibraryPanel';
 import { ServiceHealthPanel } from './components/ServiceHealthPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
@@ -126,6 +127,10 @@ export function App() {
   const currentIdRef = useRef<string>('');
   const answerLangRef = useRef<AnswerLang>('chinese');
   const loaded = useRef(false);
+  const reviewNoteSaving = useRef(false);
+  const pendingSessionSave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Drafts are process-local, keyed by session, and never enter the saved history.
+  const [reviewDrafts, setReviewDrafts] = useState(new Map<string, ReviewNoteDraft>());
   // Restoring and normalizing an existing backup is not a user edit.
   const restoredSnapshot = useRef<{ sessions: StoredSession[]; currentId: string } | null>(null);
   const [restoreError, setRestoreError] = useState('');
@@ -534,14 +539,21 @@ export function App() {
 
   // ---- persist sessions (debounced) ----
   useEffect(() => {
-    if (!loaded.current) return;
+    // Explicit review-note saves own the current snapshot until the IPC result.
+    // Avoid a second debounced save of an unconfirmed note.
+    if (!loaded.current || reviewNoteSaving.current) return;
     const restored = restoredSnapshot.current;
     if (restored?.sessions === sessions && restored.currentId === currentId) return;
     const t = setTimeout(() => {
+      pendingSessionSave.current = null;
       restoredSnapshot.current = null;
       void window.mc.saveSessions({ sessions, currentId }).catch((error) => setKbNotice(String(error)));
     }, 400);
-    return () => clearTimeout(t);
+    pendingSessionSave.current = t;
+    return () => {
+      clearTimeout(t);
+      if (pendingSessionSave.current === t) pendingSessionSave.current = null;
+    };
   }, [sessions, currentId]);
 
   // ---- apply UI theme + answer font scale to the document root ----
@@ -786,6 +798,7 @@ export function App() {
   }, []);
 
   const deleteSession = useCallback((id: string) => {
+    setReviewDrafts(list => { const next = new Map(list); next.delete(id); return next; });
     setSessions((list) => {
       const next = list.filter((s) => s.id !== id);
       if (next.length === 0) {
@@ -1023,6 +1036,50 @@ export function App() {
         {workspace === 'interview' && <button className="btn" onClick={() => setShowHealth(true)}>{t.uiLang === 'zh' ? '会前检查' : 'Pre-interview check'}</button>}
         {workspace === 'interview' && current && <ReviewTranscriptExport key={current.id} session={current} recording={capturing || micActive} />}
         {workspace === 'interview' && current && <ReviewTranscriptSearch key={current.id+'-review-search'} session={current} recording={capturing || micActive} />}
+        {workspace === 'interview' && current && <ReviewSessionNote key={current.id+'-review-note'} session={current} recording={capturing || micActive}
+          draft={reviewDrafts.get(current.id)}
+          onDraftChange={draft => setReviewDrafts(list => {
+            const next = new Map(list);
+            if (draft === undefined) next.delete(current.id); else next.set(current.id, draft);
+            return next;
+          })}
+          onSave={async (note) => {
+            if (reviewNoteSaving.current) throw new Error('Review note save in progress');
+            const id = current.id;
+            const before = sessionsRef.current;
+            const selected = currentIdRef.current;
+            const hadPending = pendingSessionSave.current !== null;
+            if (pendingSessionSave.current !== null) clearTimeout(pendingSessionSave.current);
+            pendingSessionSave.current = null;
+            reviewNoteSaving.current = true;
+            try {
+              // The editor keeps its own draft. Do not mutate React history until
+              // the atomic disk write has actually succeeded.
+              await window.mc.saveSessions({ sessions: before.map(session =>
+                session.id === id ? { ...session, reviewNote: note } : session), currentId: selected });
+              const concurrent = sessionsRef.current !== before || currentIdRef.current !== selected;
+              flushSync(() => patchSession(id, session => ({ ...session, reviewNote: note })));
+              restoredSnapshot.current = null;
+              reviewNoteSaving.current = false;
+              setReviewDrafts(list => {
+                if (list.get(id)?.text !== note) return list;
+                const next = new Map(list); next.delete(id); return next;
+              });
+              if (concurrent) setSessions(list => [...list]);
+            } catch (error) {
+              // A failed note-only edit changes no history or saved bytes. Resume
+              // auto-persistence only for a real pre-existing/concurrent edit.
+              const unchanged = sessionsRef.current === before && currentIdRef.current === selected;
+              reviewNoteSaving.current = false;
+              setReviewDrafts(list => {
+                if (list.get(id)?.text !== note) return list;
+                const next = new Map(list); next.set(id, { text: note, failed: true }); return next;
+              });
+              if (hadPending || !unchanged) setSessions(list => [...list]);
+              throw error;
+            }
+          }} />}
+
       </nav>
 
       {/* grandfathered users (settings.json predates the wizard) get one
