@@ -185,10 +185,23 @@ body {
 
 .workspace-tabs {
   display: flex;
+  /* Review actions have longer English labels; preserve pointer and keyboard
+   * access by letting complete controls flow onto the next row. */
+  flex-wrap: wrap;
+  align-items: flex-start;
+  min-width: 0;
   gap: 6px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border-1);
   flex-shrink: 0;
+}
+
+.workspace-tabs > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.workspace-tabs .settings-hint {
+  overflow-wrap: anywhere;
 }
 
 .written-pane {
