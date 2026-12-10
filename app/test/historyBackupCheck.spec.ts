@@ -13,14 +13,17 @@ it('counts records without revealing private contents or changing bytes', () => 
   const data = { sessions: [
     { id: 'A', name: 'PRIVATE-NAME', createdAt: 1, turns: [], segments: [{ text: 'PRIVATE-TRANSCRIPT' }] },
     { id: 'B', name: 'PRIVATE-WRITTEN', createdAt: 2, turns: [], workspace: 'written' },
+    { id: 'C', name: 'PRIVATE-NOTES-ONLY', createdAt: 3, turns: [], reviewNote: 'PRIVATE-SAVED-NOTES' },
+    { id: 'D', name: 'PRIVATE-EMPTY', createdAt: 4, turns: [], reviewNote: '  ' },
   ], currentId: 'A' };
   const bytes = Buffer.from('\ufeff' + JSON.stringify(data, null, 2));
   writeFileSync(file, bytes);
   const result = checkHistoryBackup([file]);
   expect(result.exitCode).toBe(0);
-  expect(result.message).toContain('Sessions: 2; interview: 1; written: 1; with transcript: 1');
+  expect(result.message).toContain('Sessions: 4; interview: 3; written: 1; with transcript: 1; with personal notes: 1; notes only: 1');
   expect(result.message).not.toContain('PRIVATE');
   expect(result.message).not.toContain(file);
+  expect(result.message).toContain('transcript segments: 1');
   expect(readFileSync(file)).toEqual(bytes);
   expect(readdirSync(dir)).toEqual(['测试 backup.json']);
 });
