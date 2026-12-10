@@ -24,6 +24,7 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     session('b', 'Alpha', Date.parse('2026-12-09T15:59:00Z'), 'SYNTHETIC B'),
     { ...session('c', 'Alpha written', 1, 'PRIVATE WRITTEN'), workspace: 'written' as const },
     { ...session('d', 'Alpha empty', 1, 'PRIVATE EMPTY'), segments: [] },
+    { ...session('e', 'Notes only', Date.parse('2026-12-09T16:01:00Z'), 'PRIVATE NOTE TRANSCRIPT'), segments: [], reviewNote: 'MY SAVED REFLECTION' },
   ];
   const before = structuredClone(sessions);
   const render = async (recording = false, lang: 'zh'|'en' = 'zh') => act(async () => root.render(<I18nProvider lang={lang}><ReviewHistory sessions={sessions} recording={recording}/></I18nProvider>));
@@ -37,7 +38,12 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
   try {
     await render(true); expect(rootNode.querySelector('button')).toBeNull();
     await render(); await click('复盘：历史查找');
-    expect(rootNode.textContent).toContain('匹配 2 场');
+    expect(rootNode.textContent).toContain('匹配 3 场');
+    expect(rootNode.textContent).not.toContain('MY SAVED REFLECTION');
+    await click('Notes only');
+    expect(rootNode.textContent).toContain('MY SAVED REFLECTION');
+    expect(rootNode.textContent).not.toContain('复盘：搜索转录');
+    expect(rootNode.textContent).not.toContain('PRIVATE');
     expect(rootNode.textContent).not.toContain('Alpha written');
     expect(rootNode.textContent).not.toContain('Alpha empty');
     expect(rootNode.textContent).not.toContain('SYNTHETIC A');
@@ -53,7 +59,7 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     expect(detail.textContent).not.toContain('PRIVATE');
     await act(async () => detail.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true })));
     expect(rootNode.querySelectorAll('dialog')).toHaveLength(1);
-    await click('清除筛选'); expect(rootNode.textContent).toContain('匹配 2 场');
+    await click('清除筛选'); expect(rootNode.textContent).toContain('匹配 3 场');
     await click('Alpha'); await click('复盘：搜索转录');
     const other = rootNode.querySelectorAll('dialog')[1] as HTMLDialogElement;
     await fill('input[type=search]', 'SYNTHETIC', other as unknown as HTMLDivElement);
@@ -62,7 +68,8 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     await render(true);
     expect(rootNode.querySelector('dialog')).toBeNull();
     await render(false, 'en'); await click('Review: find history');
-    expect(rootNode.textContent).toContain('2 matches');
+    expect(rootNode.textContent).toContain('3 matches');
+    expect(rootNode.textContent).not.toContain('MY SAVED REFLECTION');
     expect(sessions).toEqual(before);
   } finally {
     await act(async () => root.unmount()); rootNode.remove();
