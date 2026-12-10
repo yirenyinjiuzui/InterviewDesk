@@ -40,6 +40,18 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     await render(); await click('复盘：历史查找');
     expect(rootNode.textContent).toContain('匹配 3 场');
     expect(rootNode.textContent).not.toContain('MY SAVED REFLECTION');
+    await fill('input[type=search]', 'REFLECTION');
+    expect(rootNode.textContent).toContain('匹配 0 场');
+    const scope = rootNode.querySelector<HTMLSelectElement>('select')!;
+    await act(async () => { scope.value = 'notes'; scope.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(rootNode.textContent).toContain('匹配 1 场');
+    expect(rootNode.textContent).not.toContain('MY SAVED REFLECTION');
+    await fill('input[type=search]', 'ＳＡＶＥＤ');
+    expect(rootNode.textContent).toContain('匹配 1 场');
+    await fill('input[type=date]', '2026-12-09');
+    expect(rootNode.textContent).toContain('匹配 0 场');
+    await fill('input[type=date]', '2026-12-10');
+    expect(rootNode.textContent).toContain('匹配 1 场');
     await click('Notes only');
     expect(rootNode.textContent).toContain('MY SAVED REFLECTION');
     expect(rootNode.textContent).not.toContain('复盘：搜索转录');
@@ -47,6 +59,8 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     expect(rootNode.textContent).not.toContain('Alpha written');
     expect(rootNode.textContent).not.toContain('Alpha empty');
     expect(rootNode.textContent).not.toContain('SYNTHETIC A');
+    await click('清除筛选');
+    expect(scope.value).toBe('name');
     await fill('input[type=search]', ' ALPHA ');
     expect(rootNode.textContent).toContain('匹配 2 场');
     await fill('input[type=date]', '2026-12-10');
