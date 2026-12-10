@@ -185,10 +185,23 @@ body {
 
 .workspace-tabs {
   display: flex;
+  /* Review actions have longer English labels; preserve pointer and keyboard
+   * access by letting complete controls flow onto the next row. */
+  flex-wrap: wrap;
+  align-items: flex-start;
+  min-width: 0;
   gap: 6px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border-1);
   flex-shrink: 0;
+}
+
+.workspace-tabs > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.workspace-tabs .settings-hint {
+  overflow-wrap: anywhere;
 }
 
 .written-pane {
@@ -1247,3 +1260,6 @@ body {
 .session-supplement { margin: 8px 0 12px; font-size: 12px; color: var(--text-muted); }
 .session-supplement > summary { cursor: pointer; }
 .session-supplement .personal-category { color: var(--text); }
+
+/* Search highlights are display-only and use the same contrast in both themes. */
+.review-search-hit { background: #f9d96f; color: #262113; border-radius: 2px; }

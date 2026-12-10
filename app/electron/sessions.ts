@@ -76,6 +76,7 @@ function validSessionList(sessions: unknown): sessions is SessionsFile['sessions
       typeof s.name !== 'string' || typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt) ||
       !recordList(s.turns) || !validTranscript(s.segments) ||
       (s.scripts != null && !recordList(s.scripts)) || !validPersonalInfo(s.personalInfo) || !validMaterialSources(s.materialSources) ||
+      (s.reviewNote != null && typeof s.reviewNote !== 'string') ||
       materialFields.some((key) => s[key] != null && typeof s[key] !== 'string')) return false;
     // Unknown workspace values hide the session from both history selectors.
     // Preserve the backup for explicit repair instead of silently reclassifying it.

@@ -2,13 +2,14 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { App } from '../src/App';
 import { SessionStore } from '../electron/sessions';
 import { SettingsStore, plainCipher } from '../electron/settings';
-import type { SessionsFile } from '../shared/protocol';
+import type { SessionsFile, TrayCommandPayload } from '../shared/protocol';
+import { LoopbackCapture } from '../src/audio/loopbackCapture';
 
 let dir: string;
 let container: HTMLDivElement;
@@ -190,4 +191,181 @@ it.each([
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   expect(saveSessions).not.toHaveBeenCalled();
   expect(readFileSync(file)).toEqual(original);
+});
+
+it('saves manual review notes explicitly in the selected stopped session; failed saves keep the draft', async () => {
+  const history: SessionsFile = { sessions: [
+    { id: 'A', name: '虚构面试 A', createdAt: 1, turns: [], segments: [{ id: 1, text: 'Synthetic A', speaker: 'me', startTs: 1, endTs: 2 }], reviewNote: '旧笔记 A' },
+    { id: 'B', name: '虚构面试 B', createdAt: 2, turns: [], segments: [{ id: 1, text: 'Synthetic B', speaker: 'them', startTs: 3, endTs: 4 }], reviewNote: '原笔记 B' },
+  ], currentId: 'A' };
+  const file = join(dir, 'sessions.json');
+  writeFileSync(file, JSON.stringify(history));
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  settings.ui.lang = 'zh';
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const subscribe = () => () => undefined;
+  const prewarm = vi.fn();
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => ({ resumeName: '', resumeText: '', resumeSource: '', questions: [] }),
+    saveSessions, onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe,
+    onShotHotkey: subscribe, onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm,
+  });
+  const originalShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  const click = async (text: string) => act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === text)!.click());
+  const note = () => container.querySelector<HTMLTextAreaElement>('dialog textarea')!;
+  const edit = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note(), value);
+    note().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    await act(async () => root.render(<App />));
+    await click('复盘：个人笔记');
+    expect(note().value).toBe('旧笔记 A');
+    await edit('复盘 A\n进一步练习');
+    expect(saveSessions).not.toHaveBeenCalled();
+    await click('关闭');
+    expect(container.textContent).toContain('笔记有未保存的修改');
+    await click('继续编辑');
+    await click('保存笔记');
+    expect(container.textContent).toContain('已保存到本场历史');
+    expect(new SessionStore(file).load().sessions.map(s => s.reviewNote)).toEqual(['复盘 A\n进一步练习', '原笔记 B']);
+    expect(new SessionStore(file).load().sessions.map(s => s.segments)).toEqual(history.sessions.map(s => s.segments));
+    await edit('未保存的新编辑');
+    await click('关闭'); await click('放弃未保存修改');
+    await click('复盘：个人笔记');
+    expect(note().value).toBe('复盘 A\n进一步练习');
+    await click('关闭');
+    const select = container.querySelector<HTMLSelectElement>('select.session-select')!;
+    await act(async () => { select.value = 'B'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => vi.advanceTimersByTimeAsync(401));
+    await click('复盘：个人笔记');
+    expect(note().value).toBe('原笔记 B');
+    const diskBeforeFailure = readFileSync(file);
+    let rejectSave!: (error: Error) => void;
+    saveSessions.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectSave = reject; }));
+    await edit('未保存 B');
+    await click('保存笔记');
+    const attemptedSaves = saveSessions.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(saveSessions).toHaveBeenCalledTimes(attemptedSaves);
+    expect(readFileSync(file)).toEqual(diskBeforeFailure);
+    await act(async () => rejectSave(new Error('Synthetic save failure')));
+    expect(container.textContent).toContain('保存失败');
+    expect(note().value).toBe('未保存 B');
+    expect(readFileSync(file)).toEqual(diskBeforeFailure);
+    await click('保存笔记');
+    expect(new SessionStore(file).load().sessions.map(s => s.reviewNote)).toEqual(['复盘 A\n进一步练习', '未保存 B']);
+    await click('关闭');
+    await act(async () => vi.advanceTimersByTimeAsync(401));
+    expect(new SessionStore(file).load().sessions.map(s => s.reviewNote)).toEqual(['复盘 A\n进一步练习', '未保存 B']);
+    expect(prewarm.mock.calls.every(args => !JSON.stringify(args).includes('进一步练习') && !JSON.stringify(args).includes('未保存 B'))).toBe(true);
+  } finally {
+    if (originalShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShow);
+    else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal;
+  }
+});
+
+it('preserves per-session drafts across tray navigation and capture and leaves failed note-only saves untouched', async () => {
+  const history: SessionsFile = { sessions: [
+    { id: 'D', name: 'Note only', createdAt: 1, turns: [{ id: 'old', kind: 'free', label: 'Fictional old question', text: 'Fictional old answer', status: 'done' }], segments: [], reviewNote: 'Note only' },
+    { id: 'A', name: 'Synthetic A', createdAt: 2, turns: [], segments: [{ id: 1, text: 'Synthetic original', speaker: 'me', startTs: 1, endTs: 2 }], reviewNote: 'A saved' },
+  ], currentId: 'D' };
+  const file = join(dir, 'sessions.json');
+  const original = Buffer.from(JSON.stringify(history, null, 2));
+  writeFileSync(file, original);
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  settings.ui.lang = 'zh';
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const subscribe = () => () => undefined;
+  let tray!: (payload: TrayCommandPayload) => void;
+  const start = vi.spyOn(LoopbackCapture.prototype, 'start').mockResolvedValue(undefined);
+  const stop = vi.spyOn(LoopbackCapture.prototype, 'stop').mockResolvedValue(undefined);
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => ({ resumeName: '', resumeText: '', resumeSource: '', questions: [] }),
+    saveSessions, onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe,
+    onShotHotkey: subscribe, onTrayCommand: (cb: typeof tray) => { tray = cb; return () => undefined; },
+    asrReplay: async () => ({}), prewarm: vi.fn(), captureChannel: vi.fn(), captureStarted: vi.fn(), captureStopped: vi.fn(),
+  });
+  const originalShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  const click = async (text: string) => act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === text)!.click());
+  const note = () => container.querySelector<HTMLTextAreaElement>('dialog textarea')!;
+  const edit = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note(), value);
+    note().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const select = async (id: string) => act(async () => {
+    const element = container.querySelector<HTMLSelectElement>('select.session-select')!;
+    element.value = id; element.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  try {
+    await act(async () => root.render(<App />));
+    await click('复盘：个人笔记');
+    await edit('');
+    mkdirSync(file + '.tmp');
+    await click('保存笔记');
+    expect(note().value).toBe('');
+    expect(container.textContent).toContain('保存失败');
+    expect(readFileSync(file)).toEqual(original);
+    rmSync(file + '.tmp', { recursive: true });
+    const attempted = saveSessions.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(saveSessions).toHaveBeenCalledTimes(attempted);
+    expect(readFileSync(file)).toEqual(original);
+    await click('保存笔记');
+    expect(new SessionStore(file).load().sessions[0].reviewNote).toBe('');
+    await select('A');
+    await act(async () => vi.advanceTimersByTimeAsync(401));
+    await click('复盘：个人笔记');
+    await edit('A unsaved after navigation');
+    await act(async () => tray({ command: 'new-session' }));
+    expect(note()).toBeNull();
+    await select('A');
+    await click('复盘：个人笔记');
+    expect(note().value).toBe('A unsaved after navigation');
+    // Simulate the normal capture state transitions without recording audio.
+    await act(async () => window.__mcAutoStart?.());
+    expect(start).toHaveBeenCalled();
+    expect(note()).toBeNull();
+    expect(container.textContent).not.toContain('复盘：个人笔记');
+    await act(async () => tray({ command: 'toggle-capture' }));
+    expect(stop).toHaveBeenCalled();
+    await click('复盘：个人笔记');
+    expect(note().value).toBe('A unsaved after navigation');
+    // Pending explicit note failure must not discard a real concurrent new session.
+    let rejectSave!: (error: Error) => void;
+    saveSessions.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectSave = reject; }));
+    await click('保存笔记');
+    const pendingAttempts = saveSessions.mock.calls.length;
+    await act(async () => tray({ command: 'new-session' }));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(saveSessions).toHaveBeenCalledTimes(pendingAttempts);
+    await act(async () => rejectSave(new Error('Synthetic delayed save failure')));
+    await act(async () => vi.advanceTimersByTimeAsync(401));
+    expect(saveSessions).toHaveBeenCalledTimes(pendingAttempts + 1);
+    const concurrentHistory = new SessionStore(file).load();
+    expect(concurrentHistory.sessions).toHaveLength(4);
+    expect(concurrentHistory.sessions.find(s => s.id === 'A')?.reviewNote).toBe('A saved');
+    await select('A'); await click('复盘：个人笔记');
+    expect(note().value).toBe('A unsaved after navigation');
+    expect(container.textContent).toContain('保存失败');
+    await act(async () => window.__mcAutoStart?.());
+    expect(note()).toBeNull();
+    await act(async () => tray({ command: 'toggle-capture' }));
+    await click('复盘：个人笔记');
+    expect(note().value).toBe('A unsaved after navigation');
+    expect(container.textContent).toContain('保存失败');
+    await click('关闭'); await click('放弃未保存修改');
+    await click('复盘：个人笔记');
+    expect(note().value).toBe('A saved');
+  } finally {
+    start.mockRestore(); stop.mockRestore();
+    if (originalShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShow);
+    else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal;
+  }
 });
