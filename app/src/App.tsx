@@ -32,6 +32,7 @@ import { LoopbackCapture } from './audio/loopbackCapture';
 import { MicCapture, listMics } from './audio/micCapture';
 import { TranscriptPanel } from './components/TranscriptPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { ReviewHistory } from './components/ReviewHistory';
 import { ReviewTranscriptExport } from './components/ReviewTranscriptExport';
 import { ReviewTranscriptSearch } from './components/ReviewTranscriptSearch';
 import { InterviewLibraryPanel } from './components/InterviewLibraryPanel';
@@ -1021,6 +1022,7 @@ export function App() {
         <button className={`btn ${workspace === 'interview' ? 'btn-on' : ''}`} role="tab" aria-selected={workspace === 'interview'} disabled={switchingWorkspace || !settings} onClick={() => void switchWorkspace('interview')}>{t.uiLang === 'zh' ? '面试' : 'Interview'}</button>
         <button className={`btn ${workspace === 'written' ? 'btn-on' : ''}`} role="tab" aria-selected={workspace === 'written'} disabled={switchingWorkspace || !settings} onClick={() => void switchWorkspace('written')}>{t.uiLang === 'zh' ? '笔试' : 'Written test'}</button>
         {workspace === 'interview' && <button className="btn" onClick={() => setShowHealth(true)}>{t.uiLang === 'zh' ? '会前检查' : 'Pre-interview check'}</button>}
+        {workspace === 'interview' && <ReviewHistory sessions={sessions} recording={capturing || micActive} />}
         {workspace === 'interview' && current && <ReviewTranscriptExport key={current.id} session={current} recording={capturing || micActive} />}
         {workspace === 'interview' && current && <ReviewTranscriptSearch key={current.id+'-review-search'} session={current} recording={capturing || micActive} />}
       </nav>
