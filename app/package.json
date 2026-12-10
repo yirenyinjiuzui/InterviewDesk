@@ -17,6 +17,7 @@
     "postinstall": "patch-package",
     "test": "vitest run",
     "test:python": "node tools/run-python-tests.mjs",
+    "check:history-backup": "vite-node tools/check-history-backup-cli.ts",
     "test:all": "npm test && npm run test:python",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "verify": "npm run typecheck && npm test && npm run build",
