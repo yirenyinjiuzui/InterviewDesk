@@ -373,3 +373,22 @@ it('preserves absent, null, empty and valid legacy material provenance', () => {
   store.save(store.load());
   expect(new SessionStore(file).load()).toEqual(good);
 });
+
+it('round trips local manual review notes per session and refuses malformed backup notes', () => {
+  const store = new SessionStore(file);
+  const history = { sessions: [
+    { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], reviewNote: '复盘 A\nNext: practise explanations' },
+    { id: 'B', name: 'Synthetic B', createdAt: 2, turns: [], reviewNote: '复盘 B' },
+    { id: 'C', name: 'Legacy C', createdAt: 3, turns: [] },
+  ], currentId: 'A' };
+  store.save(history);
+  expect(new SessionStore(file).load()).toEqual(history);
+  const damaged = { ...history, sessions: [{ ...history.sessions[0], reviewNote: { text: 'legacy?' } }, ...history.sessions.slice(1)] };
+  expect(() => store.save(damaged as never)).toThrow(/session history/i);
+  expect(new SessionStore(file).load()).toEqual(history);
+  const bytes = Buffer.from(JSON.stringify(damaged));
+  writeFileSync(file, bytes);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file)).toEqual(bytes);
+});
