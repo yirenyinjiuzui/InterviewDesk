@@ -41,6 +41,7 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(labels()).toEqual(['全部说话人 (3)', '我 (1)', '对方 (1)', '说话人未标注 (1)']);
     expect(container.querySelectorAll('li')).toHaveLength(0);
     await search('alpha');
+    expect([...container.querySelectorAll('li mark')].map(mark => mark.textContent)).toEqual(['Alpha','ALPHA']);
     const writeText=vi.fn().mockResolvedValue(undefined);
     const readText=vi.fn().mockImplementation(async()=>writeText.mock.calls.at(-1)?.[0]??'');
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText,readText}});
@@ -141,6 +142,7 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     const allWords = () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     await act(async () => allWords().click());
     expect(container.querySelectorAll('li')).toHaveLength(2);
+    expect([...container.querySelectorAll('li mark')].map(mark=>mark.textContent)).toEqual(['测试','Alpha','ALPHA','测试']);
     expect(labels()).toEqual(['全部说话人 (2)', '我 (1)', '对方 (1)', '说话人未标注 (0)']);
     await speakerFilter('me');
     expect(container.querySelectorAll('li')).toHaveLength(1);
@@ -177,6 +179,7 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.querySelectorAll('li')).toHaveLength(0);
     await click('浏览全部原文');
     expect(container.querySelectorAll('li')).toHaveLength(50);
+    expect(container.querySelectorAll('mark')).toHaveLength(0);
     await click('复制当前显示的 50 段原文');
     expect(writeText.mock.calls.at(-1)?.[0]).toContain('Ｆｉｃｔｉｏｎ 49');
     expect(writeText.mock.calls.at(-1)?.[0]).not.toContain('Ｆｉｃｔｉｏｎ 50');
@@ -196,6 +199,8 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     await click('浏览全部原文');
     expect(container.querySelectorAll('li')).toHaveLength(50);
     await search('fiction');
+    expect(container.querySelectorAll('mark')).toHaveLength(50);
+    expect(container.querySelector('mark')?.textContent).toBe('Ｆｉｃｔｉｏｎ');
     await search('');
     expect(container.querySelectorAll('li')).toHaveLength(0);
     await click('浏览全部原文');
@@ -232,6 +237,21 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     expect(container.querySelectorAll('li')).toHaveLength(0);
     await speakerFilter('unknown');
     expect(container.querySelectorAll('li')).toHaveLength(50); // changing speaker resets pagination
+    const unicodeSource='cafe\u0301 ＡＬＰＨＡ <literal> oﬃce banana';
+    await render(false,{ ...session,id:'unicode',segments:[{id:1,text:unicodeSource,startTs:1,endTs:2}] });
+    await click('复盘：搜索转录');
+    await search('CAFÉ alpha office');
+    await act(async()=>allWords().click());
+    expect([...container.querySelectorAll('li mark')].map(mark=>mark.textContent)).toEqual(['cafe\u0301','ＡＬＰＨＡ','oﬃce']);
+    expect(container.querySelector('li p')?.textContent).toBe(unicodeSource);
+    expect(container.querySelector('literal')).toBeNull();
+    await click('复制当前显示的 1 段原文');
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain(unicodeSource);
+    await search('ana');
+    expect(container.querySelector('mark')?.textContent).toBe('anana');
+    await search('<literal>');
+    expect(container.querySelector('mark')?.textContent).toBe('<literal>');
+    expect(container.querySelector('literal')).toBeNull();
 
   } finally {
     await act(async () => root.unmount()); container.remove(); if (originalShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShow);
