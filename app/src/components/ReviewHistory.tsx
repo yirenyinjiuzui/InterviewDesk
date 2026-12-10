@@ -1,0 +1,65 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { StoredSession } from '../../shared/protocol';
+import { sessionWorkspace } from '../../shared/workspaces';
+import { useT } from '../i18n';
+import { formatReviewTime } from './ReviewTranscriptExport';
+import { ReviewTranscriptSearch } from './ReviewTranscriptSearch';
+
+const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
+const dateLabel = (session: StoredSession, zh: boolean) => formatReviewTime(session.createdAt, zh, true);
+function matchingHistory(sessions: StoredSession[], query: string, day: string, zh: boolean) {
+  const needle = normalize(query);
+  return sessions.filter(s => sessionWorkspace(s) === 'interview' && !!s.segments?.length &&
+    (!needle || normalize(s.name).includes(needle)) && (!day || dateLabel(s, zh).startsWith(day)))
+    .slice().sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Explicit stopped-session archive browsing. No current session change, no
+ * data mutation, recording, background searching or model calls. */
+export function ReviewHistory({ sessions, recording }: { sessions: StoredSession[]; recording: boolean }) {
+  if (recording || !sessions.some(s => sessionWorkspace(s) === 'interview' && s.segments?.length)) return null;
+  return <StoppedHistory sessions={sessions}/>;
+}
+
+function StoppedHistory({ sessions }: { sessions: StoredSession[] }) {
+  const zh = useT().uiLang === 'zh';
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => { setOpen(false); queueMicrotask(() => trigger.current?.focus()); };
+  return <>
+    <button ref={trigger} className="btn" onClick={() => setOpen(true)}>{zh ? '复盘：历史查找' : 'Review: find history'}</button>
+    {open && <HistoryDialog sessions={sessions} onClose={close}/>}
+  </>;
+}
+
+function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClose: () => void }) {
+  const zh = useT().uiLang === 'zh';
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState('');
+  const [day, setDay] = useState('');
+  const [selectedId, setSelectedId] = useState('');
+  const [limit, setLimit] = useState(50);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const matches = useMemo(() => matchingHistory(sessions, query, day, zh), [sessions, query, day, zh]);
+  const selected = matches.find(s => s.id === selectedId);
+  const resetSelection = () => { setSelectedId(''); setLimit(50); };
+  return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '历史转录查找' : 'Find transcript history'}
+    onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); onClose(); } }}>
+    <section className="settings library-panel">
+      <div className="material-panel-head"><h2>{zh ? '复盘：历史查找' : 'Review: find history'}</h2><button className="btn" onClick={onClose}>{zh ? '关闭' : 'Close'}</button></div>
+      <p className="settings-hint">{zh ? '按名称或创建日期查找有转录的面试会话（北京时间），不会切换当前会话、发送查询或修改记录。' : 'Find interview sessions with transcripts by name or creation date (UTC+08:00). No session switch, network query or record changes.'}</p>
+      <label>{zh ? '会话名称' : 'Session name'}<input type="search" value={query} onChange={e => { setQuery(e.target.value); resetSelection(); }}/></label>
+      <label>{zh ? '创建日期（北京时间）' : 'Created date (UTC+08:00)'}<input type="date" value={day} onChange={e => { setDay(e.target.value); resetSelection(); }}/></label>
+      <button className="btn" onClick={() => { setQuery(''); setDay(''); resetSelection(); }}>{zh ? '清除筛选' : 'Clear filters'}</button>
+      <p role="status">{zh ? `匹配 ${matches.length} 场，显示 ${Math.min(limit, matches.length)} 场` : `${matches.length} matches, showing ${Math.min(limit, matches.length)}`}</p>
+      <ul className="library-questions">{matches.slice(0, limit).map(s => <li className="bank-entry" key={s.id}>
+        <button className="btn" aria-pressed={selectedId === s.id} onClick={() => setSelectedId(s.id)}>{s.name}</button>
+        <span className="settings-hint">{dateLabel(s, zh)} · {s.segments!.length} {zh ? '段' : 'segments'}</span>
+        {selected?.id === s.id && <section aria-label={zh ? '已选会话' : 'Selected session'}>
+          <ReviewTranscriptSearch session={s} recording={false}/>
+        </section>}
+      </li>)}</ul>
+      {matches.length > limit && <button className="btn" onClick={() => setLimit(n => n + 50)}>{zh ? '显示更多' : 'Show more'}</button>}
+    </section>
+  </dialog>;
+}
