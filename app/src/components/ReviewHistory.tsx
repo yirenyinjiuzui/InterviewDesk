@@ -62,11 +62,53 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
         <button className="btn" aria-pressed={selectedId === s.id} onClick={() => setSelectedId(s.id)}>{s.name}</button>
         <span className="settings-hint">{dateLabel(s, zh)} · {s.segments?.length ?? 0} {zh ? '段' : 'segments'}{s.reviewNote?.trim() ? (zh ? ' · 有个人笔记' : ' · Personal notes') : ''}</span>
         {selected?.id === s.id && <section aria-label={zh ? '已选会话' : 'Selected session'}>
-          {s.reviewNote?.trim() && <section><h3>{zh ? '已保存个人笔记（只读）' : 'Saved personal notes (read-only)'}</h3><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{s.reviewNote}</p></section>}
+          {s.reviewNote?.trim() && <SavedReviewNote note={s.reviewNote} zh={zh}/>}
           <ReviewTranscriptSearch session={s} recording={false}/>
         </section>}
       </li>)}</ul>
       {matches.length > limit && <button className="btn" onClick={() => setLimit(n => n + 50)}>{zh ? '显示更多' : 'Show more'}</button>}
     </section>
   </dialog>;
+}
+
+
+// Copy only the saved note on an explicit click, never the session object.
+function SavedReviewNote({ note, zh }: { note: string; zh: boolean }) {
+  const copying = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ note: string; status: 'ok' | 'unverified' | 'failed' } | null>(null);
+  const copy = async () => {
+    if (copying.current) return;
+    copying.current = true;
+    setResult(null);
+    setBusy(true);
+    try {
+      await navigator.clipboard.writeText(note);
+      let verified = false;
+      const normalizeNewlines = (text: string) => text.replace(/\r\n/g, '\n');
+      try {
+        verified = normalizeNewlines(await navigator.clipboard.readText()) === normalizeNewlines(note);
+      } catch { /* Clipboard read is only a verification, and may be denied. */ }
+      setResult({ note, status: verified ? 'ok' : 'unverified' });
+    } catch {
+      setResult({ note, status: 'failed' });
+    } finally {
+      copying.current = false;
+      setBusy(false);
+    }
+  };
+  const status = result?.note === note ? result.status : null;
+  const message = status === 'ok'
+    ? (zh ? '已复制本场已保存笔记。' : 'This session’s saved notes were copied.')
+    : status === 'unverified'
+      ? (zh ? '未能确认复制成功，请勿粘贴旧内容。' : 'Copy could not be verified. Do not paste old clipboard content.')
+      : status === 'failed'
+        ? (zh ? '未能复制已保存笔记，请重试或手动选取文字。' : 'Could not copy saved notes. Try again or select the text manually.')
+        : '';
+  return <section>
+    <h3>{zh ? '已保存个人笔记（只读）' : 'Saved personal notes (read-only)'}</h3>
+    <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{note}</p>
+    <button className="btn" disabled={busy} onClick={() => void copy()}>{zh ? '复制已保存笔记' : 'Copy saved notes'}</button>
+    <p role="status" className="settings-hint">{message}</p>
+  </section>;
 }

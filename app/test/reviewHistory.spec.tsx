@@ -24,9 +24,15 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     session('b', 'Alpha', Date.parse('2026-12-09T15:59:00Z'), 'SYNTHETIC B'),
     { ...session('c', 'Alpha written', 1, 'PRIVATE WRITTEN'), workspace: 'written' as const },
     { ...session('d', 'Alpha empty', 1, 'PRIVATE EMPTY'), segments: [] },
-    { ...session('e', 'Notes only', Date.parse('2026-12-09T16:01:00Z'), 'PRIVATE NOTE TRANSCRIPT'), segments: [], reviewNote: 'MY SAVED REFLECTION' },
+    { ...session('e', 'Notes only', Date.parse('2026-12-09T16:01:00Z'), 'PRIVATE NOTE TRANSCRIPT'), segments: [], reviewNote: 'MY SAVED REFLECTION\n  下一步：虚构练习' },
   ];
   const before = structuredClone(sessions);
+  let clipboardText = 'Old unrelated clipboard';
+  const writeText = vi.fn(async (text: string) => { clipboardText = text; });
+  const readText = vi.fn(async () => clipboardText.replace(/\n/g, '\r\n'));
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText, readText } });
+
   const render = async (recording = false, lang: 'zh'|'en' = 'zh') => act(async () => root.render(<I18nProvider lang={lang}><ReviewHistory sessions={sessions} recording={recording}/></I18nProvider>));
   const click = async (label: string, parent = rootNode) => act(async () => [...parent.querySelectorAll('button')].find(b => b.textContent === label)!.click());
   const fill = async (selector: string, value: string, parent = rootNode) => act(async () => {
@@ -59,7 +65,22 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     expect(rootNode.textContent).not.toContain('Alpha written');
     expect(rootNode.textContent).not.toContain('Alpha empty');
     expect(rootNode.textContent).not.toContain('SYNTHETIC A');
+    expect(writeText).not.toHaveBeenCalled();
+    expect(readText).not.toHaveBeenCalled();
+    await click('复制已保存笔记');
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('MY SAVED REFLECTION\n  下一步：虚构练习');
+    expect(rootNode.textContent).toContain('已复制本场已保存笔记');
+    writeText.mockResolvedValueOnce(undefined);
+    clipboardText = 'Old unrelated clipboard';
+    await click('复制已保存笔记');
+    expect(rootNode.textContent).toContain('未能确认复制成功');
+    expect(rootNode.textContent).not.toContain(clipboardText);
+    writeText.mockRejectedValueOnce(new Error('Synthetic clipboard failure'));
+    await click('复制已保存笔记');
+    expect(rootNode.textContent).toContain('未能复制已保存笔记');
     await click('清除筛选');
+    expect(rootNode.textContent).not.toContain('未能复制已保存笔记');
+    expect(rootNode.textContent).not.toContain('复制已保存笔记');
     expect(scope.value).toBe('name');
     await fill('input[type=search]', ' ALPHA ');
     expect(rootNode.textContent).toContain('匹配 2 场');
@@ -89,6 +110,8 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     await act(async () => root.unmount()); rootNode.remove();
     if (oldShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', oldShow);
     else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
     vi.unstubAllGlobals();
   }
 });
