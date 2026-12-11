@@ -92,3 +92,52 @@ it('finds stopped history by name and UTC+8 creation date, then reviews only the
     vi.unstubAllGlobals();
   }
 });
+
+it('moves keyboard focus to the first newly shown session on each page, including the final page', async () => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const oldShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  const rootNode = document.createElement('div'); document.body.append(rootNode);
+  const root = createRoot(rootNode);
+  const sessions = Array.from({length: 105}, (_, i) => ({
+    ...session(String(i), 'Fictional ' + (i + 1), 10000 - i, 'Synthetic'),
+    reviewNote: 'Saved note ' + (i + 1),
+  }));
+  const before = structuredClone(sessions);
+  const button = (text: string) => [...rootNode.querySelectorAll('button')].find(b => b.textContent === text);
+  const activate = async (text: string) => {
+    const target = button(text)!;
+    target.focus();
+    await act(async () => target.click());
+  };
+  try {
+    await act(async () => root.render(<I18nProvider lang="en"><ReviewHistory sessions={sessions} recording={false}/></I18nProvider>));
+    await activate('Review: find history');
+    expect(button('Fictional 50')).toBeDefined();
+    expect(button('Fictional 51')).toBeUndefined();
+    await activate('Fictional 1');
+    await activate('Show more');
+    expect(document.activeElement).toBe(button('Fictional 51'));
+    expect(button('Fictional 100')).toBeDefined();
+    expect(button('Fictional 101')).toBeUndefined();
+    expect(button('Fictional 1')?.getAttribute('aria-pressed')).toBe('true');
+    expect(rootNode.textContent).toContain('Saved note 1');
+    await activate('Show more');
+    expect(document.activeElement).toBe(button('Fictional 101'));
+    expect(button('Fictional 105')).toBeDefined();
+    expect(button('Show more')).toBeUndefined();
+    await activate('Fictional 101');
+    expect(rootNode.textContent).toContain('Saved note 101');
+    expect(rootNode.querySelectorAll('[aria-label="Selected session"]')).toHaveLength(1);
+    expect(rootNode.querySelector('[aria-label="Selected session"] p')?.textContent).toBe('Saved note 101');
+    await activate('Close');
+    expect(document.activeElement).toBe(button('Review: find history'));
+    expect(sessions).toEqual(before);
+  } finally {
+    await act(async () => root.unmount()); rootNode.remove();
+    if (oldShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', oldShow);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals();
+  }
+});
