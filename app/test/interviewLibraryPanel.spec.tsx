@@ -111,6 +111,60 @@ describe('Interview materials import retry', () => {
     expect(container.querySelector<HTMLTextAreaElement>('[data-library="questions"]')!.value).toBe(library.questions.join('\n'));
   });
 
+  it('uses the current search and saved-status filter in a question-only practice view without altering drafts', async () => {
+    const current = { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], resumeText: 'Synthetic resume', jdText: 'Synthetic role' };
+    const question = 'Alpha practice';
+    const materialKey = bankMaterialKey(current.resumeText, current.jdText);
+    const answer = { english: 'Synthetic saved answer.', chinese: '虚构的已保存答案。', materialKey };
+    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: [question, 'Alpha pending', 'Beta practice'],
+      answers: { [question]: answer, 'Beta practice': answer } };
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    const prepareBankAnswer = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel: vi.fn() });
+    await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel
+      library={library} sessions={[current]} current={current} hasLegacyFile={false} {...callbacks} /></I18nProvider>));
+    const button = (name: string) => [...container.querySelectorAll('button')].find(b => b.textContent === name);
+    const click = async (name: string) => await act(async () => button(name)!.click());
+    await click('题库');
+    const type = async (field: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      await act(async () => {
+        const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    const english = () => container.querySelector<HTMLTextAreaElement>('[data-bank-english="Alpha practice"]');
+    const search = container.querySelector<HTMLInputElement>('[data-library="search"]')!;
+    const filter = container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    const listed = () => [...container.querySelectorAll('.library-practice-questions li')].map(li => li.textContent);
+    container.querySelector<HTMLDetailsElement>('.bank-entry')!.open = true;
+    await type(english()!, 'Unsaved practice draft.');
+    await type(search, 'Alpha');
+    await act(async () => { filter.value = 'ready'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    button('只看题目')!.focus();
+    await click('只看题目');
+    expect(document.activeElement).toBe(button('只看题目'));
+    expect(button('只看题目')?.getAttribute('aria-pressed')).toBe('true');
+    expect(listed()).toEqual([question]);
+    expect(english()).toBeNull();
+    expect(container.querySelector('[data-bank-chinese]')).toBeNull();
+    expect(container.textContent).not.toContain('内置专业知识');
+    expect(button('准备全部答案')).toBeUndefined();
+    expect(button('保存并用于本场')).toBeUndefined();
+    await type(search, 'nomatch');
+    expect(listed()).toEqual([]);
+    expect(container.textContent).toContain('没有符合条件的题目');
+    await type(search, 'Alpha');
+    await click('只看题目');
+    expect(button('只看题目')?.getAttribute('aria-pressed')).toBe('false');
+    expect(english()?.value).toBe('Unsaved practice draft.');
+    expect(search.value).toBe('Alpha');
+    expect(filter.value).toBe('ready');
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(prepareBankAnswer).not.toHaveBeenCalled();
+  });
+
   it('keeps a pending question mounted while both draft languages are entered and saved', async () => {
     const question = 'Synthetic practice?';
     const current = { id: 'A', name: 'Practice', createdAt: 1, turns: [], resumeText: 'Synthetic CV' };
