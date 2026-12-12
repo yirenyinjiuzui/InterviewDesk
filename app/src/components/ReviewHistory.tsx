@@ -8,11 +8,16 @@ import { ReviewTranscriptSearch } from './ReviewTranscriptSearch';
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
 const dateLabel = (session: StoredSession, zh: boolean) => formatReviewTime(session.createdAt, zh, true);
 const hasReview = (s: StoredSession) => sessionWorkspace(s) === 'interview' && (!!s.segments?.length || !!s.reviewNote?.trim());
-function matchingHistory(sessions: StoredSession[], query: string, day: string, zh: boolean, scope: 'name' | 'notes') {
-  const needle = normalize(query);
-  return sessions.filter(s => hasReview(s) &&
-    (scope === 'name' ? (!needle || normalize(s.name).includes(needle)) : !!s.reviewNote?.trim() && normalize(s.reviewNote).includes(needle)) && (!day || dateLabel(s, zh).startsWith(day)))
-    .slice().sort((a, b) => b.createdAt - a.createdAt);
+type HistoryScope = 'name' | 'notes' | 'transcript';
+function matchingHistory(sessions: StoredSession[], needle: string, day: string, zh: boolean, scope: HistoryScope) {
+  // Require an explicit keyword before looking through transcript text.
+  if (scope === 'transcript' && !needle) return [];
+  return sessions.filter(s => {
+    if (!hasReview(s) || (day && !dateLabel(s, zh).startsWith(day))) return false;
+    if (scope === 'name') return !needle || normalize(s.name).includes(needle);
+    if (scope === 'notes') return !!s.reviewNote?.trim() && normalize(s.reviewNote).includes(needle);
+    return s.segments?.some(segment => typeof segment.text === 'string' && normalize(segment.text).includes(needle)) ?? false;
+  }).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 /** Explicit stopped-session archive browsing. No current session change, no
@@ -37,7 +42,7 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
   const zh = useT().uiLang === 'zh';
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<'name' | 'notes'>('name');
+  const [scope, setScope] = useState<HistoryScope>('name');
   const [day, setDay] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [limit, setLimit] = useState(50);
@@ -52,22 +57,27 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
     results.current?.children.item(index)?.querySelector('button')?.focus();
   }, [limit]);
   useEffect(() => { dialog.current?.showModal(); }, []);
-  const matches = useMemo(() => matchingHistory(sessions, query, day, zh, scope), [sessions, query, day, zh, scope]);
+  const needle = normalize(query);
+  const matches = useMemo(() => matchingHistory(sessions, needle, day, zh, scope), [sessions, needle, day, zh, scope]);
   const selected = matches.find(s => s.id === selectedId);
   const resetSelection = () => { setSelectedId(''); setLimit(50); };
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '历史复盘查找' : 'Find review history'}
     onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); onClose(); } }}>
     <section className="settings library-panel">
       <div className="material-panel-head"><h2>{zh ? '复盘：历史查找' : 'Review: find history'}</h2><button className="btn" onClick={onClose}>{zh ? '关闭' : 'Close'}</button></div>
-      <p className="settings-hint">{zh ? '按名称、已保存个人笔记或创建日期查找有转录或已保存个人笔记的面试会话（北京时间），不会切换当前会话、发送查询或修改记录。' : 'Find interview sessions with transcripts or saved personal notes by name, saved personal notes or creation date (UTC+08:00). No session switch, network query or record changes.'}</p>
-      <label>{zh ? '搜索范围' : 'Search scope'}<select value={scope} onChange={e => { setScope(e.target.value === 'notes' ? 'notes' : 'name'); resetSelection(); }}>
+      <p className="settings-hint">{zh ? '按会话名称、已保存个人笔记或转录原文查找历史面试，也可用北京时间筛选创建日期。不会切换当前会话、发送查询或修改记录。' : 'Find past interviews by session name, saved personal notes or transcript text. Filter by creation date in UTC+08:00. No session switch, network query or record changes.'}</p>
+      <label>{zh ? '搜索范围' : 'Search scope'}<select value={scope} onChange={e => {
+        const value = e.target.value;
+        setScope(value === 'notes' || value === 'transcript' ? value : 'name'); resetSelection();
+      }}>
         <option value="name">{zh ? '会话名称' : 'Session name'}</option>
         <option value="notes">{zh ? '已保存个人笔记' : 'Saved personal notes'}</option>
+        <option value="transcript">{zh ? '转录原文' : 'Transcript originals'}</option>
       </select></label>
-      <label>{scope === 'notes' ? (zh ? '笔记关键词' : 'Notes keyword') : (zh ? '会话名称' : 'Session name')}<input type="search" value={query} onChange={e => { setQuery(e.target.value); resetSelection(); }}/></label>
+      <label>{scope === 'transcript' ? (zh ? '原文关键词' : 'Transcript keyword') : scope === 'notes' ? (zh ? '笔记关键词' : 'Notes keyword') : (zh ? '会话名称' : 'Session name')}<input type="search" value={query} onChange={e => { setQuery(e.target.value); resetSelection(); }}/></label>
       <label>{zh ? '创建日期（北京时间）' : 'Created date (UTC+08:00)'}<input type="date" value={day} onChange={e => { setDay(e.target.value); resetSelection(); }}/></label>
       <button className="btn" onClick={() => { setQuery(''); setDay(''); setScope('name'); resetSelection(); }}>{zh ? '清除筛选' : 'Clear filters'}</button>
-      <p role="status">{zh ? `匹配 ${matches.length} 场，显示 ${Math.min(limit, matches.length)} 场` : `${matches.length} matches, showing ${Math.min(limit, matches.length)}`}</p>
+      <p role="status">{scope === 'transcript' && !needle ? (zh ? '输入关键词查找转录原文。' : 'Enter a keyword to search transcript originals.') : zh ? `匹配 ${matches.length} 场，显示 ${Math.min(limit, matches.length)} 场` : `${matches.length} matches, showing ${Math.min(limit, matches.length)}`}</p>
       <ul ref={results} className="library-questions">{matches.slice(0, limit).map((s, index) => {
         // Sessions may share a name. Surface the same visible date and counts
         // when the button receives keyboard or screen-reader focus.
@@ -77,7 +87,7 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
           <span id={detailsId} className="settings-hint">{dateLabel(s, zh)} · {s.segments?.length ?? 0} {zh ? '段' : 'segments'}{s.reviewNote?.trim() ? (zh ? ' · 有个人笔记' : ' · Personal notes') : ''}</span>
           {selected?.id === s.id && <section aria-label={zh ? '已选会话' : 'Selected session'}>
             {s.reviewNote?.trim() && <SavedReviewNote note={s.reviewNote} zh={zh}/>}
-            <ReviewTranscriptSearch session={s} recording={false}/>
+            <ReviewTranscriptSearch session={s} recording={false} initialQuery={scope === 'transcript' ? query : undefined}/>
           </section>}
         </li>;
       })}</ul>

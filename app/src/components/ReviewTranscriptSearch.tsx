@@ -52,27 +52,27 @@ function highlightedText(text: string, needle: string, allWords: boolean) {
 
 
 /** Manual, local review of the current saved transcript after capture stops. */
-export function ReviewTranscriptSearch({ session, recording }: { session: StoredSession; recording: boolean }) {
+export function ReviewTranscriptSearch({ session, recording, initialQuery = '' }: { session: StoredSession; recording: boolean; initialQuery?: string }) {
   if (recording || !session.segments?.length) return null;
-  return <StoppedReview key={session.id} session={session}/>;
+  return <StoppedReview key={session.id} session={session} initialQuery={initialQuery}/>;
 }
 
-function StoppedReview({ session }: { session: StoredSession }) {
+function StoppedReview({ session, initialQuery }: { session: StoredSession; initialQuery: string }) {
   const { uiLang } = useT(), zh = uiLang === 'zh';
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => { setOpen(false); queueMicrotask(() => trigger.current?.focus()); };
   return <>
     <button ref={trigger} className="btn" onClick={() => setOpen(true)}>{zh ? '复盘：搜索转录' : 'Review: search transcript'}</button>
-    {open && <SearchDialog session={session} onClose={close}/>}
+    {open && <SearchDialog session={session} initialQuery={initialQuery} onClose={close}/>}
   </>;
 }
 
-function SearchDialog({ session, onClose }: { session: StoredSession; onClose: () => void }) {
+function SearchDialog({ session, initialQuery, onClose }: { session: StoredSession; initialQuery: string; onClose: () => void }) {
   const { uiLang } = useT(), zh = uiLang === 'zh';
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [allWords, setAllWords] = useState(false);
   const [utcPlus8, setUtcPlus8] = useState(false);
   const [browseAll, setBrowseAll] = useState(false);
