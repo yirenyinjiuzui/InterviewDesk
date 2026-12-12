@@ -164,3 +164,46 @@ it('moves keyboard focus to the first newly shown session on each page, includin
     vi.unstubAllGlobals();
   }
 });
+
+it('exposes dates for two identically named review buttons without exposing notes before selection', async () => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  const element = document.createElement('div');
+  document.body.append(element);
+  const root = createRoot(element);
+  const sessions = [
+    {...session('older', 'Fictional Interview', Date.parse('2026-12-08T13:00:00Z'), 'Original A'), reviewNote: 'Saved note A'},
+    {...session('newer', 'Fictional Interview', Date.parse('2026-12-09T16:00:00Z'), 'Original B'), reviewNote: 'Saved note B'},
+  ];
+  const previous = structuredClone(sessions);
+  try {
+    await act(async () => root.render(<I18nProvider lang="en"><ReviewHistory sessions={sessions} recording={false}/></I18nProvider>));
+    await act(async () => element.querySelector('button')!.click());
+    const matches = [...element.querySelectorAll('ul button')];
+    expect(matches.map(button => button.textContent)).toEqual(['Fictional Interview', 'Fictional Interview']);
+    const descriptionIds = matches.map(button => button.getAttribute('aria-describedby'));
+    expect(descriptionIds.every(Boolean)).toBe(true);
+    expect(new Set(descriptionIds).size).toBe(2);
+    const descriptions = descriptionIds.map(id => document.getElementById(id!)?.textContent);
+    expect(descriptions).toEqual([
+      '2026-12-10T00:00:00.000+08:00 · 1 segments · Personal notes',
+      '2026-12-08T21:00:00.000+08:00 · 1 segments · Personal notes',
+    ]);
+    expect(element.textContent).not.toMatch(/Saved note [AB]|Original [AB]/);
+    matches[1].focus();
+    expect(document.activeElement).toBe(matches[1]);
+    await act(async () => matches[1].click());
+    expect(matches[1].getAttribute('aria-pressed')).toBe('true');
+    expect(element.textContent).toContain('Saved note A');
+    expect(element.textContent).not.toContain('Saved note B');
+    expect(sessions).toEqual(previous);
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
+    if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals();
+  }
+});
