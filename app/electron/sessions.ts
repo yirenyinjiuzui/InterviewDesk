@@ -86,6 +86,12 @@ function validSessionList(sessions: unknown): sessions is SessionsFile['sessions
   });
 }
 
+export class SessionHistoryReadError extends Error {
+  constructor(readonly reason: 'unreadable' | 'encoding' | 'json' | 'structure', filePath: string) {
+    super(`无法读取会话历史 / Cannot read session history: ${filePath}`);
+  }
+}
+
 export class SessionStore {
   private canSave?: boolean;
   private lastRead: Buffer | null = null;
@@ -93,29 +99,37 @@ export class SessionStore {
 
   load(): SessionsFile {
     this.canSave = false;
+    let bytes: Buffer;
     try {
-      const bytes = readFileSync(this.filePath);
-      // Buffer.toString silently replaces malformed bytes. A later save would
-      // permanently overwrite the original restored history with replacement text.
-      // A Windows editor may add a UTF-8 BOM to a valid restored backup.
-      // Strip only the leading BOM during decoding, retain the raw bytes
-      // for the on-disk conflict check, and still reject malformed UTF-8.
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      const raw = JSON.parse(text) as Partial<SessionsFile> | null;
-      if (!validSessionList(raw?.sessions)) {
-        throw new Error('Invalid session history');
-      }
-      this.lastRead = bytes;
-      this.canSave = true;
-      return { sessions: raw.sessions, currentId: raw.currentId ?? null };
+      bytes = readFileSync(this.filePath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         this.lastRead = null;
         this.canSave = true;
         return { sessions: [], currentId: null };
       }
-      throw new Error(`无法读取会话历史 / Cannot read session history: ${this.filePath}`);
+      throw new SessionHistoryReadError('unreadable', this.filePath);
     }
+    // Reject malformed UTF-8 rather than saving replacements later. Accept a
+    // leading BOM from Windows editors, but retain raw bytes for conflict checks.
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new SessionHistoryReadError('encoding', this.filePath);
+    }
+    let raw: Partial<SessionsFile> | null;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new SessionHistoryReadError('json', this.filePath);
+    }
+    if (!validSessionList(raw?.sessions)) {
+      throw new SessionHistoryReadError('structure', this.filePath);
+    }
+    this.lastRead = bytes;
+    this.canSave = true;
+    return { sessions: raw.sessions, currentId: raw.currentId ?? null };
   }
 
   loadForRenderer(): SessionsLoadResult {
