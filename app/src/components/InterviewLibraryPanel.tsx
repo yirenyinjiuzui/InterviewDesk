@@ -53,7 +53,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     const hasHistory = library.answerHistory != null && Object.hasOwn(library.answerHistory, question) && Boolean(library.answerHistory[question]?.length);
     const status = savedAnswer && validAnswerLanguages(savedAnswer.english, savedAnswer.chinese) ? 'ready'
       : hasSavedAnswer || hasHistory ? 'outdated' : 'pending';
-    return { question, answer, status } as const;
+    return { question, answer, status, practiceAnswer: status === 'ready' ? savedAnswer : undefined } as const;
   });
   const filterLabels = {
     all: zh ? '全部' : 'All', ready: zh ? '已准备' : 'Ready',
@@ -173,7 +173,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         <div className="library-actions">
           <button type="button" className="btn btn-sm" aria-pressed={questionsOnly} disabled={busy}
             onClick={() => setQuestionsOnly((value) => !value)}>{zh ? '只看题目' : 'Questions only'}</button>
-          {questionsOnly && <span className="settings-hint">{zh ? '练习视图，仅显示符合筛选的题目。再点一次返回编辑；切换视图不会自动保存。' : 'Practice view: only matching questions. Toggle again to return to editing. Switching views does not save changes.'}</span>}
+          {questionsOnly && <span className="settings-hint">{zh ? '练习视图：默认隐藏答案。练完可查看对应的已保存答案；不会自动保存或调用模型。' : 'Practice view: answers start hidden. Reveal a matching saved answer after practising. Nothing is saved or generated here.'}</span>}
         </div>
         <input data-library="search" placeholder={zh ? '搜索题目' : 'Search questions'} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="library-actions">
@@ -186,9 +186,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         </div>
 
         {questionsOnly ? (
-          visibleEntries.length ? <ol className="library-practice-questions" aria-label={zh ? '练习题目' : 'Practice questions'}>
-            {visibleEntries.map(({ question }) => <li className="bank-entry" key={question}>{question}</li>)}
-          </ol> : <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>
+          <PracticeQuestions key={JSON.stringify([search, questionFilter])} entries={visibleEntries} zh={zh}/>
         ) : <>
         <details className="material-help"><summary>{zh ? '内置专业知识' : 'Built-in technical reference'} ({technicalKnowledge.length})</summary>
           {technicalKnowledge.filter((entry) => [entry.title, entry.note, ...entry.terms].join(' ').toLowerCase().includes(search.trim().toLowerCase())).map((entry) =>
@@ -209,4 +207,34 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       </>}
     </section>
   </dialog>;
+}
+
+
+// Read-only offline practice. An edited draft or another role's previous answer
+// must not replace the explicitly selected, matching saved answer.
+function PracticeQuestions({ entries, zh }: {
+  entries: readonly { question: string; practiceAnswer?: InterviewBankAnswer }[];
+  zh: boolean;
+}) {
+  const [revealed, setRevealed] = useState<{ question: string; answer: InterviewBankAnswer } | null>(null);
+  if (!entries.length) return <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>;
+  return <ol className="library-practice-questions" aria-label={zh ? '练习题目' : 'Practice questions'}>
+    {entries.map(({ question, practiceAnswer }) => {
+      const open = revealed?.question === question && revealed.answer === practiceAnswer;
+      const label = open ? (zh ? '收起已保存答案' : 'Hide saved answer') : (zh ? '查看已保存答案' : 'Show saved answer');
+      return <li className="bank-entry" key={question}>
+        <span className="practice-question">{question}</span>
+        {practiceAnswer && <>
+          <div><button type="button" className="btn btn-sm" aria-label={`${label}: ${question}`} aria-expanded={open}
+            onClick={() => setRevealed(open ? null : { question, answer: practiceAnswer })}>{label}</button></div>
+          {open && <div>
+            <strong>{zh ? '英文答案' : 'English answer'}</strong>
+            <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{practiceAnswer.english}</p>
+            <strong>{zh ? '中文翻译' : 'Chinese translation'}</strong>
+            <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{practiceAnswer.chinese}</p>
+          </div>}
+        </>}
+      </li>;
+    })}
+  </ol>;
 }
