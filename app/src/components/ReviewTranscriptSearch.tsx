@@ -93,17 +93,18 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   }, [limit]);
   const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>('all');
   const needle = normalize(query).trim();
+  const matchAllWords = !!needle && allWords;
   const hasFilter = !!needle || speakerFilter !== 'all' || browseAll;
   // Facet counts reflect the keyword across all speakers, not just the
   // currently selected speaker or the first page of results.
   const matchingText = useMemo(() => {
-    const terms = allWords ? needle.split(/\s+/).filter(Boolean) : [needle];
+    const terms = matchAllWords ? needle.split(/\s+/).filter(Boolean) : [needle];
     return (session.segments ?? []).filter(segment => {
       if (typeof segment.text !== 'string') return false;
       const text = normalize(segment.text);
       return terms.every(term => text.includes(term));
     });
-  }, [session.segments, needle, allWords]);
+  }, [session.segments, needle, matchAllWords]);
   const counts = useMemo(() => {
     const result = { all: matchingText.length, me: 0, them: 0, unknown: 0 };
     for (const segment of matchingText) result[speakerCategory(segment.speaker)]++;
@@ -112,10 +113,10 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
   const matches = useMemo(() => hasFilter ? matchingText.filter(segment =>
     speakerFilter === 'all' || speakerCategory(segment.speaker) === speakerFilter) : [], [matchingText, speakerFilter, hasFilter]);
   const visible = useMemo(() => matches.slice(0, limit), [matches, limit]);
-  const highlighted = useMemo(() => visible.map(segment => highlightedText(segment.text, needle, allWords)), [visible, needle, allWords]);
+  const highlighted = useMemo(() => visible.map(segment => highlightedText(segment.text, needle, matchAllWords)), [visible, needle, matchAllWords]);
   const originalIndex = useMemo(() => new Map((session.segments ?? []).map((s,i)=>[s,i])), [session.segments]);
   const selected = selecting && selection?.scope === session.segments ? selection?.indexes : undefined;
-  const selectedSegments = visible.filter((_, index) => selected?.has(index));
+  const selectedSegments = useMemo(() => visible.filter((_, index) => selected?.has(index)), [visible, selected]);
   const toggleSegment = (index: number) => {
     const indexes = new Set(selected);
     if (indexes.has(index)) indexes.delete(index); else indexes.add(index);
@@ -130,9 +131,15 @@ function SearchDialog({ session, onClose }: { session: StoredSession; onClose: (
       </div>
       <p>{session.name}</p>
       <p className="settings-hint">{zh ? '仅搜索本场自动转录原文；默认 UTC 时间，可切换显示时区。不会发送查询或修改记录。' : 'Search this session’s machine transcript only; timestamps default to UTC and display can be changed. No queries are sent or records changed.'}</p>
-      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setBrowseAll(false); setLimit(PAGE_SIZE); clearResultContext(); }}/></label>
+      <label>{zh ? '关键词' : 'Keyword'}<input type="search" value={query} onChange={event => {
+        const next = event.target.value;
+        setQuery(next);
+        // Only a different effective query invalidates paging and selections.
+        if (normalize(next).trim() !== needle) { setBrowseAll(false); setLimit(PAGE_SIZE); clearResultContext(); }
+      }}/></label>
       <label><input type="checkbox" checked={allWords} onChange={event => {
-        setAllWords(event.target.checked); setBrowseAll(false); setLimit(PAGE_SIZE); clearResultContext();
+        setAllWords(event.target.checked);
+        if (needle) { setLimit(PAGE_SIZE); clearResultContext(); }
       }}/> {zh ? '匹配全部关键词（空格分隔，同一段内不限顺序）' : 'Match all words (space-separated, any order within one segment)'}</label>
       <label>{zh ? '说话人' : 'Speaker'}<select value={speakerFilter} onChange={event => {
         setSpeakerFilter(event.target.value as SpeakerFilter); setBrowseAll(false); setLimit(PAGE_SIZE); clearResultContext();

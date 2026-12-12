@@ -189,6 +189,16 @@ it('searches only the selected stopped session, supports bilingual text, and cle
     await click('选择要复制的片段');
     await act(async()=>selections()[99].click());
     await act(async()=>selections()[0].click());
+    await act(async()=>contextButton(99).click());
+    await act(async()=>allWords().click());
+    expect(allWords().checked).toBe(true);
+    expect(container.querySelectorAll('li')).toHaveLength(100);
+    expect(selections()[99].checked).toBe(true);
+    expect(contextButton(99).getAttribute('aria-expanded')).toBe('true');
+    await search('　 ');
+    expect(container.querySelectorAll('li')).toHaveLength(100);
+    expect(selections()[0].checked).toBe(true);
+    expect(contextButton(99).getAttribute('aria-expanded')).toBe('true');
     await click('复制已选 2 段原文');
     const selectedCopy=writeText.mock.calls.at(-1)?.[0]??'';
     expect(selectedCopy.indexOf('Ｆｉｃｔｉｏｎ 0')).toBeLessThan(selectedCopy.indexOf('Ｆｉｃｔｉｏｎ 99'));
