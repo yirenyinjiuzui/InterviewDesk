@@ -136,7 +136,7 @@ describe('Interview materials import retry', () => {
     const english = () => container.querySelector<HTMLTextAreaElement>('[data-bank-english="Alpha practice"]');
     const search = container.querySelector<HTMLInputElement>('[data-library="search"]')!;
     const filter = container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
-    const listed = () => [...container.querySelectorAll('.library-practice-questions li')].map(li => li.textContent);
+    const listed = () => [...container.querySelectorAll('.library-practice-questions .practice-question')].map(item => item.textContent);
     container.querySelector<HTMLDetailsElement>('.bank-entry')!.open = true;
     await type(english()!, 'Unsaved practice draft.');
     await type(search, 'Alpha');
@@ -160,6 +160,55 @@ describe('Interview materials import retry', () => {
     expect(english()?.value).toBe('Unsaved practice draft.');
     expect(search.value).toBe('Alpha');
     expect(filter.value).toBe('ready');
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(prepareBankAnswer).not.toHaveBeenCalled();
+  });
+
+  it('reveals only the matching saved answer on request during offline practice', async () => {
+    const current = { id: 'a', name: 'Synthetic A', createdAt: 1, turns: [], resumeText: 'Synthetic CV', jdText: 'Synthetic role A' };
+    const question = 'Alpha question';
+    const saved = { english: 'Saved English for A.', chinese: '甲场已保存答案。', materialKey: bankMaterialKey(current.resumeText, current.jdText) };
+    const other = { english: 'Different English for B.', chinese: '乙场专用答案。', materialKey: bankMaterialKey(current.resumeText, 'Synthetic role B') };
+    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: [question, 'Beta outdated', 'Gamma pending'],
+      answers: { [question]: other, 'Beta outdated': other }, answerHistory: { [question]: [saved] } };
+    const before = structuredClone(library);
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    const prepareBankAnswer = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel: vi.fn() });
+    await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel library={library}
+      sessions={[current]} current={current} hasLegacyFile={false} {...callbacks} /></I18nProvider>));
+    const button = (name: string) => [...container.querySelectorAll('button')].find(b => b.textContent === name)!;
+    const click = async (name: string) => await act(async () => button(name).click());
+    const input = async (field: HTMLInputElement | HTMLTextAreaElement, value: string) => await act(async () => {
+      const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('题库');
+    const english = () => container.querySelector<HTMLTextAreaElement>('[data-bank-english="Alpha question"]')!;
+    await input(english(), 'Unsaved A draft.');
+    await click('只看题目');
+    const list = () => container.querySelector('.library-practice-questions')!;
+    expect(list().textContent).not.toMatch(/Saved English|Unsaved|Different English/);
+    expect(list().querySelectorAll('button')).toHaveLength(1);
+    expect(button('查看已保存答案').getAttribute('aria-expanded')).toBe('false');
+    await click('查看已保存答案');
+    expect(button('收起已保存答案').getAttribute('aria-expanded')).toBe('true');
+    expect(list().textContent).toContain(saved.english);
+    expect(list().textContent).toContain(saved.chinese);
+    expect(list().textContent).not.toMatch(/Unsaved|Different English/);
+    await click('收起已保存答案');
+    expect(list().textContent).not.toContain(saved.english);
+    await click('查看已保存答案');
+    const filter = container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    await act(async () => { filter.value = 'outdated'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(list().textContent).toBe('Beta outdated');
+    await act(async () => { filter.value = 'all'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(list().textContent).not.toContain(saved.english);
+    await click('只看题目');
+    expect(english().value).toBe('Unsaved A draft.');
+    expect(library).toEqual(before);
     expect(callbacks.onSave).not.toHaveBeenCalled();
     expect(callbacks.onApply).not.toHaveBeenCalled();
     expect(prepareBankAnswer).not.toHaveBeenCalled();
