@@ -40,10 +40,27 @@ it('distinguishes missing, empty valid and invalid histories', () => {
   }
 });
 
+it.each([
+  ['encoding', Buffer.from([0xff, 0xfe, 0x61, 0x00]), 'not valid UTF-8'],
+  ['truncated JSON', Buffer.from('{"sessions":[{"name":"PRIVATE-FRAGMENT"'), 'not complete, valid JSON'],
+  ['different JSON file', Buffer.from('{"apiKey":"PRIVATE-TOKEN"}'), 'not valid session history'],
+  ['invalid session record', Buffer.from('{"sessions":[{"id":"PRIVATE-ID","name":"PRIVATE-NAME","createdAt":1,"turns":[],"reviewNote":77}]}'), 'not valid session history'],
+])('explains %s without printing the file path or its contents', (_, bytes, reason) => {
+  writeFileSync(file, bytes);
+  const checked = checkHistoryBackup([file]);
+  expect(checked.exitCode).toBe(1);
+  expect(checked.message).toContain(reason);
+  expect(checked.message).not.toContain(file);
+  expect(checked.message).not.toContain('PRIVATE');
+  expect(checked.message).toContain('Original file unchanged');
+  expect(readFileSync(file)).toEqual(bytes);
+  expect(readdirSync(dir)).toEqual(['测试 backup.json']);
+});
+
 it('rejects a directory and requires exactly one explicit path', () => {
   mkdirSync(file);
-  expect(checkHistoryBackup([file]).exitCode).toBe(1);
-  expect(checkHistoryBackup([]).exitCode).toBe(2);
+  expect(checkHistoryBackup([file])).toMatchObject({ exitCode: 1, message: expect.stringContaining('Unable to read the selected file') });
+  expect(checkHistoryBackup([])).toMatchObject({ exitCode: 2, message: expect.stringContaining('npm run --silent check:history-backup --') });
   expect(checkHistoryBackup([file, file]).exitCode).toBe(2);
   expect(checkHistoryBackup([' ']).exitCode).toBe(2);
 });
