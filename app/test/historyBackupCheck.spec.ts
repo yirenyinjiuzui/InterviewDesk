@@ -2,6 +2,8 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { SessionStore } from '../electron/sessions';
+import type { SessionsFile } from '../shared/protocol';
 import { checkHistoryBackup } from '../tools/check-history-backup';
 
 let dir: string;
@@ -55,6 +57,37 @@ it.each([
   expect(checked.message).toContain('Original file unchanged');
   expect(readFileSync(file)).toEqual(bytes);
   expect(readdirSync(dir)).toEqual(['测试 backup.json']);
+});
+
+it.each([
+  { turns: [{ id: 'A', text: { accidental: 'SYNTHETIC-FRAGMENT' } }] },
+  { turns: [{ id: 'A', label: ['not a saved question'] }] },
+  { turns: [{ id: 'A', status: 'error', error: { detail: 'SYNTHETIC-FRAGMENT' } }] },
+  { scripts: [{ id: 'A', title: { accidental: 'SYNTHETIC-FRAGMENT' }, text: 'Synthetic script' }] },
+  { scripts: [{ id: 'A', title: 'Synthetic script', text: { accidental: 'SYNTHETIC-FRAGMENT' } }] },
+])('rejects backed-up text values that the review panel cannot render (%j)', (nested) => {
+  const bytes = Buffer.from(JSON.stringify({ sessions: [{ id: 'A', name: 'Synthetic history', createdAt: 1, turns: [], ...nested }], currentId: 'A' }));
+  writeFileSync(file, bytes);
+  const result = checkHistoryBackup([file]);
+  expect(result).toMatchObject({ exitCode: 1, message: expect.stringContaining('not valid session history') });
+  expect(result.message).not.toContain('SYNTHETIC-FRAGMENT');
+  expect(readFileSync(file)).toEqual(bytes);
+});
+
+it('preserves readable legacy turns and refuses to write damaged text over them', () => {
+  const history = {
+    sessions: [{ id: 'A', name: 'Synthetic history', createdAt: 1, turns: [{ id: 'legacy' }, { id: 'readable', text: '虚构原文' }],
+      scripts: [{ id: 'old-script', text: null }, { id: 'readable-script', title: '复盘', text: '可读讲稿' }] }],
+    currentId: 'A',
+  };
+  const bytes = Buffer.from(JSON.stringify(history));
+  writeFileSync(file, bytes);
+  const store = new SessionStore(file);
+  expect(checkHistoryBackup([file]).exitCode).toBe(0);
+  expect(store.load()).toEqual(history);
+  const damaged = { ...history, sessions: [{ ...history.sessions[0], turns: [{ id: 'bad', text: { nested: 'not text' } }] }] };
+  expect(() => store.save(damaged as unknown as SessionsFile)).toThrow(/save refused/i);
+  expect(readFileSync(file)).toEqual(bytes);
 });
 
 it('rejects a directory and requires exactly one explicit path', () => {
