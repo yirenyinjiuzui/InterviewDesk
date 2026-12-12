@@ -8,10 +8,16 @@ import { dirname } from 'path';
 import { TextDecoder } from 'node:util';
 import type { SessionsFile, SessionsLoadResult } from '../shared/protocol';
 
-// Legacy fields can be absent, but every present list item must be a record.
-function recordList(value: unknown): boolean {
-  return Array.isArray(value) && value.every((item: unknown) =>
-    item !== null && typeof item === 'object' && !Array.isArray(item));
+// Old backups may omit fields, but populated renderer text fields must
+// remain strings. In particular, React cannot render a JSON object as text.
+const turnTextFields = ['label', 'text', 'error', 'modelName', 'questionTranslation', 'questionTranslationError'] as const;
+const scriptTextFields = ['title', 'text'] as const;
+function recordList(value: unknown, textFields: readonly string[]): boolean {
+  return Array.isArray(value) && value.every((item: unknown) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return false;
+    const record = item as Record<string, unknown>;
+    return textFields.every(field => record[field] == null || typeof record[field] === 'string');
+  });
 }
 
 /** Transcript text is required to review the original record. Optional
@@ -74,8 +80,8 @@ function validSessionList(sessions: unknown): sessions is SessionsFile['sessions
   return sessions.every((s) => {
     if (!s || typeof s.id !== 'string' || !s.id.trim() || ids.has(s.id) ||
       typeof s.name !== 'string' || typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt) ||
-      !recordList(s.turns) || !validTranscript(s.segments) ||
-      (s.scripts != null && !recordList(s.scripts)) || !validPersonalInfo(s.personalInfo) || !validMaterialSources(s.materialSources) ||
+      !recordList(s.turns, turnTextFields) || !validTranscript(s.segments) ||
+      (s.scripts != null && !recordList(s.scripts, scriptTextFields)) || !validPersonalInfo(s.personalInfo) || !validMaterialSources(s.materialSources) ||
       (s.reviewNote != null && typeof s.reviewNote !== 'string') ||
       materialFields.some((key) => s[key] != null && typeof s[key] !== 'string')) return false;
     // Unknown workspace values hide the session from both history selectors.
