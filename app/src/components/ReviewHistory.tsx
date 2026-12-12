@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { StoredSession } from '../../shared/protocol';
 import { sessionWorkspace } from '../../shared/workspaces';
 import { useT } from '../i18n';
@@ -41,6 +41,15 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
   const [day, setDay] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [limit, setLimit] = useState(50);
+  const firstNewIndex = useRef<number | null>(null);
+  const results = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const index = firstNewIndex.current;
+    if (index === null) return;
+    firstNewIndex.current = null;
+    // The Show more button sits after the new results or disappears on the last page.
+    results.current?.children.item(index)?.querySelector('button')?.focus();
+  }, [limit]);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const matches = useMemo(() => matchingHistory(sessions, query, day, zh, scope), [sessions, query, day, zh, scope]);
   const selected = matches.find(s => s.id === selectedId);
@@ -58,7 +67,7 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
       <label>{zh ? '创建日期（北京时间）' : 'Created date (UTC+08:00)'}<input type="date" value={day} onChange={e => { setDay(e.target.value); resetSelection(); }}/></label>
       <button className="btn" onClick={() => { setQuery(''); setDay(''); setScope('name'); resetSelection(); }}>{zh ? '清除筛选' : 'Clear filters'}</button>
       <p role="status">{zh ? `匹配 ${matches.length} 场，显示 ${Math.min(limit, matches.length)} 场` : `${matches.length} matches, showing ${Math.min(limit, matches.length)}`}</p>
-      <ul className="library-questions">{matches.slice(0, limit).map(s => <li className="bank-entry" key={s.id}>
+      <ul ref={results} className="library-questions">{matches.slice(0, limit).map(s => <li className="bank-entry" key={s.id}>
         <button className="btn" aria-pressed={selectedId === s.id} onClick={() => setSelectedId(s.id)}>{s.name}</button>
         <span className="settings-hint">{dateLabel(s, zh)} · {s.segments?.length ?? 0} {zh ? '段' : 'segments'}{s.reviewNote?.trim() ? (zh ? ' · 有个人笔记' : ' · Personal notes') : ''}</span>
         {selected?.id === s.id && <section aria-label={zh ? '已选会话' : 'Selected session'}>
@@ -66,7 +75,7 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
           <ReviewTranscriptSearch session={s} recording={false}/>
         </section>}
       </li>)}</ul>
-      {matches.length > limit && <button className="btn" onClick={() => setLimit(n => n + 50)}>{zh ? '显示更多' : 'Show more'}</button>}
+      {matches.length > limit && <button className="btn" onClick={() => { firstNewIndex.current = limit; setLimit(n => n + 50); }}>{zh ? '显示更多' : 'Show more'}</button>}
     </section>
   </dialog>;
 }
