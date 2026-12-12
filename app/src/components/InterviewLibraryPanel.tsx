@@ -24,6 +24,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [tab, setTab] = useState('materials');
+  const [questionsOnly, setQuestionsOnly] = useState(false);
   const [sessionResume] = useState(() => current ? {
     resumeName: current.resumeName ?? '', resumeText: current.resumeText ?? '',
     resumeSource: current.materialSources?.resume?.sessionName ?? '',
@@ -131,7 +132,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '面试资料' : 'Interview materials'} onCancel={(e) => { e.preventDefault(); onClose(); }}>
     <section className="settings library-panel">
       <div className="material-panel-head"><h2>{zh ? '面试资料' : 'Interview materials'}</h2><button className="btn btn-sm" onClick={onClose}>{zh ? '关闭' : 'Close'}</button></div>
-      <div className="material-tabs">{[['materials', zh ? '简历与岗位' : 'Resume & job'], ['questions', zh ? '题库' : 'Questions']].map(([id, label]) => <button key={id} className={`btn btn-sm ${tab === id ? 'btn-on' : ''}`} onClick={() => setTab(id)}>{label}</button>)}</div>
+      <div className="material-tabs">{[['materials', zh ? '简历与岗位' : 'Resume & job'], ['questions', zh ? '题库' : 'Questions']].map(([id, label]) => <button key={id} className={`btn btn-sm ${tab === id ? 'btn-on' : ''}`} onClick={() => { setTab(id); setQuestionsOnly(false); }}>{label}</button>)}</div>
       <fieldset disabled={busy} className="library-material-fields" hidden={tab !== 'materials'}>
         <p className="settings-hint">{zh ? '简历可用于本场和以后的新面试。岗位 JD 仅用于本场，新建面试时可粘贴或导入新的 JD。' : 'The resume applies to this and future interviews. Paste or import a separate job description for each session.'}</p>
         {current && <p className="settings-hint">{zh ? '本场：' : 'This session: '}{current.resumeName || (zh ? '无简历' : 'No resume')} · {current.jdName || (current.jdText ? (zh ? '已填写本场 JD' : 'Session JD provided') : (zh ? '无岗位资料' : 'No job material'))}</p>}
@@ -164,9 +165,16 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         </details>}
       </fieldset>
       <div hidden={tab !== 'questions'}>
+        {!questionsOnly && <>
         <p className="settings-hint">{zh ? '所有已保存问答自动参与匹配，无需选用。开启持续答后，命中题库直接显示答案；未命中则生成新答案。' : 'All saved answers are matched automatically. Enable continuous answers to reuse matches; other questions generate normally.'}</p>
         <p className="settings-hint">{zh ? '内置专业知识自动参考。可在面试前准备个人答案；更换 JD 后，标记为“需重新准备”的答案可重新准备。' : 'Technical references are used automatically. Optionally prepare personal answers before the interview and refresh outdated ones after changing the JD.'}</p>
         <div className="library-actions"><button className="btn btn-sm" disabled={busy || !questions.length} onClick={() => void prepareAll()}>{zh ? '准备全部答案' : 'Prepare all answers'}</button>{busy && <button className="btn btn-sm" onClick={stopPreparation}>{zh ? '停止准备' : 'Stop preparation'}</button>}</div>
+        </>}
+        <div className="library-actions">
+          <button type="button" className="btn btn-sm" aria-pressed={questionsOnly} disabled={busy}
+            onClick={() => setQuestionsOnly((value) => !value)}>{zh ? '只看题目' : 'Questions only'}</button>
+          {questionsOnly && <span className="settings-hint">{zh ? '练习视图，仅显示符合筛选的题目。再点一次返回编辑；切换视图不会自动保存。' : 'Practice view: only matching questions. Toggle again to return to editing. Switching views does not save changes.'}</span>}
+        </div>
         <input data-library="search" placeholder={zh ? '搜索题目' : 'Search questions'} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="library-actions">
           <label>{zh ? '已保存的准备状态' : 'Saved preparation status'} <select data-library="question-filter" aria-label={zh ? '已保存的准备状态' : 'Saved preparation status'} value={questionFilter} onChange={(e) => setQuestionFilter(e.target.value as typeof questionFilter)}>
@@ -177,6 +185,11 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           <span aria-live="polite">{zh ? `显示 ${visibleEntries.length} / ${entries.length} 道题` : `Showing ${visibleEntries.length} / ${entries.length} questions`}</span>
         </div>
 
+        {questionsOnly ? (
+          visibleEntries.length ? <ol className="library-practice-questions" aria-label={zh ? '练习题目' : 'Practice questions'}>
+            {visibleEntries.map(({ question }) => <li className="bank-entry" key={question}>{question}</li>)}
+          </ol> : <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>
+        ) : <>
         <details className="material-help"><summary>{zh ? '内置专业知识' : 'Built-in technical reference'} ({technicalKnowledge.length})</summary>
           {technicalKnowledge.filter((entry) => [entry.title, entry.note, ...entry.terms].join(' ').toLowerCase().includes(search.trim().toLowerCase())).map((entry) =>
             <p key={entry.title}><strong>{entry.title}</strong><br />{entry.note}</p>)}
@@ -188,9 +201,12 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           <label>{zh ? '中文翻译' : 'Chinese translation'}<textarea rows={4} data-bank-chinese={question} disabled={busy} value={answer?.chinese ?? ''} onChange={(e) => editAnswer(question, 'chinese', e.target.value)} /></label>
         </details>; })}</div>
         <details className="material-help"><summary>{zh ? '编辑题目（每行一道，中英文或等价问法可用 / 分隔）' : 'Edit questions (one per line; separate equivalent aliases with /)'}</summary><textarea disabled={busy} rows={6} data-library="questions" aria-label={zh ? '题库内容' : 'Question bank'} value={questionText} onChange={(e) => setQuestionText(e.target.value)} /></details>
+        </>}
       </div>
-      {message && <div role="status" className="conn-hint">{message}</div>}
-      <div className="settings-actions"><button className="btn btn-primary" disabled={busy} onClick={() => void save()}>{zh ? '保存并用于本场' : 'Save and use for this session'}</button></div>
+      {!questionsOnly && <>
+        {message && <div role="status" className="conn-hint">{message}</div>}
+        <div className="settings-actions"><button className="btn btn-primary" disabled={busy} onClick={() => void save()}>{zh ? '保存并用于本场' : 'Save and use for this session'}</button></div>
+      </>}
     </section>
   </dialog>;
 }
