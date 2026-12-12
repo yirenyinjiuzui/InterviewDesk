@@ -226,9 +226,22 @@ it('saves manual review notes explicitly in the selected stopped session; failed
     expect(note().value).toBe('旧笔记 A');
     await edit('复盘 A\n进一步练习');
     expect(saveSessions).not.toHaveBeenCalled();
-    await click('关闭');
+    const closeWithEscape = async () => act(async () =>
+      note().closest('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })));
+    const keepEditing = () => [...container.querySelectorAll('button')].find(button => button.textContent === '继续编辑');
+    note().focus();
+    await closeWithEscape();
     expect(container.textContent).toContain('笔记有未保存的修改');
+    expect(document.activeElement).toBe(keepEditing());
+    await closeWithEscape();
+    expect(keepEditing()).toBeUndefined();
+    expect(document.activeElement).toBe(note());
+    expect(note().value).toBe('复盘 A\n进一步练习');
+    await click('关闭');
+    expect(document.activeElement).toBe(keepEditing());
     await click('继续编辑');
+    expect(document.activeElement).toBe(note());
+    expect(saveSessions).not.toHaveBeenCalled();
     await click('保存笔记');
     expect(container.textContent).toContain('已保存到本场历史');
     expect(new SessionStore(file).load().sessions.map(s => s.reviewNote)).toEqual(['复盘 A\n进一步练习', '原笔记 B']);
