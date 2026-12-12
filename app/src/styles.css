@@ -1256,6 +1256,7 @@ body {
 .bank-entry summary span { display: block; margin-top: 4px; color: var(--text-muted); font-size: 11px; }
 .bank-entry label { display: block; margin-top: 8px; }
 .library-questions .bank-entry { display: block; }
+.library-practice-questions { margin: 8px 0; padding-inline-start: 24px; overflow-wrap: anywhere; }
 
 .session-supplement { margin: 8px 0 12px; font-size: 12px; color: var(--text-muted); }
 .session-supplement > summary { cursor: pointer; }
