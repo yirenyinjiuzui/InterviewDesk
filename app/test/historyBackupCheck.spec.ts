@@ -60,7 +60,7 @@ it.each([
 it('rejects a directory and requires exactly one explicit path', () => {
   mkdirSync(file);
   expect(checkHistoryBackup([file])).toMatchObject({ exitCode: 1, message: expect.stringContaining('Unable to read the selected file') });
-  expect(checkHistoryBackup([]).exitCode).toBe(2);
+  expect(checkHistoryBackup([])).toMatchObject({ exitCode: 2, message: expect.stringContaining('npm run --silent check:history-backup --') });
   expect(checkHistoryBackup([file, file]).exitCode).toBe(2);
   expect(checkHistoryBackup([' ']).exitCode).toBe(2);
 });

@@ -3,7 +3,7 @@ import { SessionHistoryReadError, SessionStore } from '../electron/sessions';
 
 export function checkHistoryBackup(args: string[]): { exitCode: number; message: string } {
   if (args.length !== 1 || !args[0].trim()) {
-    return { exitCode: 2, message: 'Usage: npm run check:history-backup -- "<path to copied sessions.json>"' };
+    return { exitCode: 2, message: 'Usage: npm run --silent check:history-backup -- "<path to copied sessions.json>"' };
   }
   try {
     const history = new SessionStore(args[0]).loadForRenderer();
