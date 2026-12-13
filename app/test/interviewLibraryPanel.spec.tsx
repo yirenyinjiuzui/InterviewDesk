@@ -268,12 +268,24 @@ describe('Interview materials import retry', () => {
       await click('随机换一题');
       expect(visibleQuestions()).toEqual(['SQL indexes']);
       expect(container.textContent).not.toContain('Indexes reference answer.');
-      await click('随机换一题');
-      expect(visibleQuestions()).toEqual(['SQL keys']);
+      // The previous round is exhausted. Returning to the list must not allow
+      // an immediate repeat of its last question when a new round starts.
+      await click('查看已保存答案');
+      expect(container.textContent).toContain('Indexes reference answer.');
       await click('返回题目列表');
       expect(document.activeElement).toBe(button('随机抽一题'));
       expect(visibleQuestions()).toEqual(['SQL keys', 'SQL joins', 'SQL indexes']);
+      random.mockReturnValueOnce(0.99);
       await click('随机抽一题');
+      expect(visibleQuestions()).toEqual(['SQL joins']);
+      expect(container.textContent).not.toMatch(/Indexes reference answer|Joins reference answer/);
+      await click('返回题目列表');
+      await click('随机抽一题');
+      expect(visibleQuestions()).toEqual(['SQL keys']);
+      await click('随机换一题');
+      expect(visibleQuestions()).toEqual(['SQL indexes']);
+      random.mockReturnValueOnce(0.99);
+      await click('随机换一题');
       expect(visibleQuestions()).toEqual(['SQL joins']);
       await setSearch('joins');
       expect(visibleQuestions()).toEqual(['SQL joins']);

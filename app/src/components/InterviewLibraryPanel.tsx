@@ -220,25 +220,28 @@ function PracticeQuestions({ entries, zh }: {
   zh: boolean;
 }) {
   const [revealed, setRevealed] = useState<{ question: string; answer: InterviewBankAnswer } | null>(null);
-  const [drawnQuestion, setDrawnQuestion] = useState<string | null>(null);
+  const [lastDrawnQuestion, setLastDrawnQuestion] = useState<string | null>(null);
+  const [showDrawn, setShowDrawn] = useState(false);
   const drawButton = useRef<HTMLButtonElement>(null);
-  // The filter-keyed component keeps progress only for this practice view.
+  // Returning to the list hides the draw but keeps its place in the round.
   const [seenQuestions, setSeenQuestions] = useState<ReadonlySet<string>>(() => new Set());
-  const drawn = entries.find(({ question }) => question === drawnQuestion);
+  const drawn = showDrawn ? entries.find(({ question }) => question === lastDrawnQuestion) : undefined;
   if (!entries.length) return <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>;
   const draw = () => {
     const unseen = entries.filter(({ question }) => !seenQuestions.has(question));
-    const pool = unseen.length ? unseen : drawn && entries.length > 1 ? entries.filter((entry) => entry !== drawn) : entries;
+    const pool = unseen.length ? unseen : entries.length > 1
+      ? entries.filter(({ question }) => question !== lastDrawnQuestion) : entries;
     const selected = pool[Math.floor(Math.random() * pool.length)].question;
     const seen = unseen.length ? new Set(seenQuestions) : new Set<string>();
     seen.add(selected);
     setSeenQuestions(seen);
     setRevealed(null);
-    setDrawnQuestion(selected);
+    setLastDrawnQuestion(selected);
+    setShowDrawn(true);
   };
   const returnToList = () => {
     setRevealed(null);
-    setDrawnQuestion(null);
+    setShowDrawn(false);
     drawButton.current?.focus();
   };
   const drawLabel = !drawn ? (zh ? '随机抽一题' : 'Draw a random question')
