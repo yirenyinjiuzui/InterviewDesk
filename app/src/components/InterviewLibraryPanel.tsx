@@ -185,7 +185,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
               {filterLabels[status]} ({status === 'all' ? entries.length : entries.filter((entry) => entry.status === status).length})
             </option>)}
           </select></label>
-          <span aria-live="polite">{zh ? `显示 ${visibleEntries.length} / ${entries.length} 道题` : `Showing ${visibleEntries.length} / ${entries.length} questions`}</span>
+          <span aria-live="polite">{zh ? `符合筛选：${visibleEntries.length} / ${entries.length} 道题` : `Matching questions: ${visibleEntries.length} / ${entries.length}`}</span>
         </div>
 
         {questionsOnly ? (
@@ -220,9 +220,30 @@ function PracticeQuestions({ entries, zh }: {
   zh: boolean;
 }) {
   const [revealed, setRevealed] = useState<{ question: string; answer: InterviewBankAnswer } | null>(null);
+  const [drawnQuestion, setDrawnQuestion] = useState<string | null>(null);
+  const drawButton = useRef<HTMLButtonElement>(null);
+  const drawn = entries.find(({ question }) => question === drawnQuestion);
   if (!entries.length) return <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>;
-  return <ol className="library-practice-questions" aria-label={zh ? '练习题目' : 'Practice questions'}>
-    {entries.map(({ question, practiceAnswer }) => {
+  const draw = () => {
+    const pool = drawn && entries.length > 1 ? entries.filter((entry) => entry !== drawn) : entries;
+    setRevealed(null);
+    setDrawnQuestion(pool[Math.floor(Math.random() * pool.length)].question);
+  };
+  const returnToList = () => {
+    setRevealed(null);
+    setDrawnQuestion(null);
+    drawButton.current?.focus();
+  };
+  const drawLabel = !drawn ? (zh ? '随机抽一题' : 'Draw a random question')
+    : entries.length > 1 ? (zh ? '随机换一题' : 'Draw a different question') : (zh ? '重练这道题' : 'Practise this question again');
+  return <>
+    <div className="library-actions">
+      <button ref={drawButton} type="button" className="btn btn-sm" onClick={draw}>{drawLabel}</button>
+      {drawn && <button type="button" className="btn btn-sm" onClick={returnToList}>{zh ? '返回题目列表' : 'Back to question list'}</button>}
+    </div>
+    <span className="practice-draw-announcement" role="status">{drawn ? (zh ? '抽到题目：' : 'Selected question: ') + drawn.question : ''}</span>
+    <ol className="library-practice-questions" aria-label={zh ? '练习题目' : 'Practice questions'}>
+    {(drawn ? [drawn] : entries).map(({ question, practiceAnswer }) => {
       const open = revealed?.question === question && revealed.answer === practiceAnswer;
       const label = open ? (zh ? '收起已保存答案' : 'Hide saved answer') : (zh ? '查看已保存答案' : 'Show saved answer');
       return <li className="bank-entry" key={question}>
@@ -239,5 +260,6 @@ function PracticeQuestions({ entries, zh }: {
         </>}
       </li>;
     })}
-  </ol>;
+    </ol>
+  </>;
 }
