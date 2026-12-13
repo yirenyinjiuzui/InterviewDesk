@@ -61,8 +61,20 @@ function NoteDialog({ session, draftState, onDraftChange, onSave, onClose }: {
       setMessage(zh ? '保存失败；笔记草稿仍在此处，可复制备份或重试。' : 'Save failed; your draft remains here. Copy it for backup or retry.');
     } finally { setSaving(false); }
   };
-  return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '本场复盘个人笔记' : 'Personal review notes for this session'}
-    onCancel={event => { event.preventDefault(); if (discard) keepEditing(); else tryClose(); }}>
+  const escape = () => { if (discard) keepEditing(); else tryClose(); };
+  // A second native close request may not be cancelable. Own Escape before
+  // that default runs, and keep UA close requests disabled on modern Electron.
+  return <dialog ref={dialog} closedby="none" className="material-dialog" aria-label={zh ? '本场复盘个人笔记' : 'Personal review notes for this session'}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat) escape();
+    }}
+    onCancel={event => {
+      if (!event.cancelable) return;
+      event.preventDefault();
+      escape();
+    }}>
     <section className="settings library-panel">
       <div className="material-panel-head">
         <h2>{zh ? '个人复盘笔记' : 'Personal review notes'}</h2>

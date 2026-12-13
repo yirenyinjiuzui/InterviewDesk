@@ -220,25 +220,55 @@ it('saves manual review notes explicitly in the selected stopped session; failed
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note(), value);
     note().dispatchEvent(new Event('input', { bubbles: true }));
   });
+  const closeCleanNote = async () => {
+    note().focus();
+    await act(async () => note().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    expect(note()).toBeNull();
+    expect(document.activeElement?.textContent).toBe('复盘：个人笔记');
+  };
   try {
     await act(async () => root.render(<App />));
     await click('复盘：个人笔记');
     expect(note().value).toBe('旧笔记 A');
+    expect(note().closest('dialog')!.getAttribute('closedby')).toBe('none');
+    await closeCleanNote();
+    await click('复盘：个人笔记');
     await edit('复盘 A\n进一步练习');
     expect(saveSessions).not.toHaveBeenCalled();
-    const closeWithEscape = async () => act(async () =>
-      note().closest('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })));
+    let platformCloseRequests = 0;
+    const closeWithEscape = async (options: KeyboardEventInit = {}) => act(async () => {
+      const dialog = note().closest('dialog')!;
+      const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...options });
+      if (!document.activeElement!.dispatchEvent(key) || options.isComposing) return;
+      // jsdom lacks native modal close watchers. Model the desktop sequence:
+      // the first cancel can be prevented; a second Escape need not be cancelable.
+      const cancel = new Event('cancel', { cancelable: platformCloseRequests++ === 0 });
+      if (dialog.dispatchEvent(cancel)) dialog.open = false;
+    });
     const keepEditing = () => [...container.querySelectorAll('button')].find(button => button.textContent === '继续编辑');
     note().focus();
+    await closeWithEscape({ isComposing: true });
+    expect(keepEditing()).toBeUndefined();
+    expect(document.activeElement).toBe(note());
     await closeWithEscape();
     expect(container.textContent).toContain('笔记有未保存的修改');
     expect(document.activeElement).toBe(keepEditing());
     await closeWithEscape();
+    expect(note().closest('dialog')!.open).toBe(true);
     expect(keepEditing()).toBeUndefined();
     expect(document.activeElement).toBe(note());
     expect(note().value).toBe('复盘 A\n进一步练习');
+    await closeWithEscape();
+    await closeWithEscape({ repeat: true });
+    expect(document.activeElement).toBe(keepEditing());
+    await closeWithEscape();
+    expect(platformCloseRequests).toBe(0);
     await click('关闭');
     expect(document.activeElement).toBe(keepEditing());
+    await closeWithEscape();
+    expect(document.activeElement).toBe(note());
+    expect(note().closest('dialog')!.open).toBe(true);
+    await click('关闭');
     await click('继续编辑');
     expect(document.activeElement).toBe(note());
     expect(saveSessions).not.toHaveBeenCalled();
