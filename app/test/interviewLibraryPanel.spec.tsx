@@ -214,13 +214,14 @@ describe('Interview materials import retry', () => {
     expect(prepareBankAnswer).not.toHaveBeenCalled();
   });
 
-  it('draws one offline practice question from the filtered pool without repeating or revealing answers', async () => {
+  it('draws one offline practice question from the filtered pool without repeating until the pool is exhausted or revealing answers', async () => {
     const current = { id: 'practice', name: 'Synthetic practice', createdAt: 1, turns: [], resumeText: 'Synthetic CV', jdText: 'Synthetic role' };
     const materialKey = bankMaterialKey(current.resumeText, current.jdText);
-    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: ['SQL keys', 'SQL joins', 'SQL pending', 'Python types'],
+    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: ['SQL keys', 'SQL joins', 'SQL indexes', 'SQL pending', 'Python types'],
       answers: {
         'SQL keys': { english: 'Keys reference answer.', chinese: '键的参考答案。', materialKey },
         'SQL joins': { english: 'Joins reference answer.', chinese: '连接的参考答案。', materialKey },
+        'SQL indexes': { english: 'Indexes reference answer.', chinese: '索引的参考答案。', materialKey },
         'Python types': { english: 'Types reference answer.', chinese: '类型的参考答案。', materialKey },
       } };
     const before = structuredClone(library);
@@ -251,7 +252,7 @@ describe('Interview materials import retry', () => {
     await click('只看题目');
     await setSearch('SQL');
     await setFilter('ready');
-    expect(visibleQuestions()).toEqual(['SQL keys', 'SQL joins']);
+    expect(visibleQuestions()).toEqual(['SQL keys', 'SQL joins', 'SQL indexes']);
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       await click('随机抽一题');
@@ -264,10 +265,16 @@ describe('Interview materials import retry', () => {
       await click('随机换一题');
       expect(visibleQuestions()).toEqual(['SQL joins']);
       expect(container.textContent).not.toMatch(/Keys reference answer|Joins reference answer/);
+      await click('随机换一题');
+      expect(visibleQuestions()).toEqual(['SQL indexes']);
+      expect(container.textContent).not.toContain('Indexes reference answer.');
+      await click('随机换一题');
+      expect(visibleQuestions()).toEqual(['SQL keys']);
       await click('返回题目列表');
       expect(document.activeElement).toBe(button('随机抽一题'));
-      expect(visibleQuestions()).toEqual(['SQL keys', 'SQL joins']);
+      expect(visibleQuestions()).toEqual(['SQL keys', 'SQL joins', 'SQL indexes']);
       await click('随机抽一题');
+      expect(visibleQuestions()).toEqual(['SQL joins']);
       await setSearch('joins');
       expect(visibleQuestions()).toEqual(['SQL joins']);
       expect(button('返回题目列表')).toBeUndefined();

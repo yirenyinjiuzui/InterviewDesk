@@ -176,7 +176,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         <div className="library-actions">
           <button type="button" className="btn btn-sm" aria-pressed={questionsOnly} disabled={busy}
             onClick={() => setQuestionsOnly((value) => !value)}>{zh ? '只看题目' : 'Questions only'}</button>
-          {questionsOnly && <span className="settings-hint">{zh ? '练习视图：默认隐藏答案。练完可查看对应的已保存答案；不会自动保存或调用模型。' : 'Practice view: answers start hidden. Reveal a matching saved answer after practising. Nothing is saved or generated here.'}</span>}
+          {questionsOnly && <span className="settings-hint">{zh ? '练习视图：同一轮随机抽题不重复，答案默认隐藏。不会自动保存或调用模型。' : 'Practice view: draws do not repeat within a round. Answers start hidden. Nothing is saved or generated here.'}</span>}
         </div>
         <input data-library="search" placeholder={zh ? '搜索题目' : 'Search questions'} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="library-actions">
@@ -222,12 +222,19 @@ function PracticeQuestions({ entries, zh }: {
   const [revealed, setRevealed] = useState<{ question: string; answer: InterviewBankAnswer } | null>(null);
   const [drawnQuestion, setDrawnQuestion] = useState<string | null>(null);
   const drawButton = useRef<HTMLButtonElement>(null);
+  // The filter-keyed component keeps progress only for this practice view.
+  const [seenQuestions, setSeenQuestions] = useState<ReadonlySet<string>>(() => new Set());
   const drawn = entries.find(({ question }) => question === drawnQuestion);
   if (!entries.length) return <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>;
   const draw = () => {
-    const pool = drawn && entries.length > 1 ? entries.filter((entry) => entry !== drawn) : entries;
+    const unseen = entries.filter(({ question }) => !seenQuestions.has(question));
+    const pool = unseen.length ? unseen : drawn && entries.length > 1 ? entries.filter((entry) => entry !== drawn) : entries;
+    const selected = pool[Math.floor(Math.random() * pool.length)].question;
+    const seen = unseen.length ? new Set(seenQuestions) : new Set<string>();
+    seen.add(selected);
+    setSeenQuestions(seen);
     setRevealed(null);
-    setDrawnQuestion(pool[Math.floor(Math.random() * pool.length)].question);
+    setDrawnQuestion(selected);
   };
   const returnToList = () => {
     setRevealed(null);
