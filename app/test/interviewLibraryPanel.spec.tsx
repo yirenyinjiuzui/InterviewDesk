@@ -214,6 +214,81 @@ describe('Interview materials import retry', () => {
     expect(prepareBankAnswer).not.toHaveBeenCalled();
   });
 
+  it('draws one offline practice question from the filtered pool without repeating or revealing answers', async () => {
+    const current = { id: 'practice', name: 'Synthetic practice', createdAt: 1, turns: [], resumeText: 'Synthetic CV', jdText: 'Synthetic role' };
+    const materialKey = bankMaterialKey(current.resumeText, current.jdText);
+    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: ['SQL keys', 'SQL joins', 'SQL pending', 'Python types'],
+      answers: {
+        'SQL keys': { english: 'Keys reference answer.', chinese: '键的参考答案。', materialKey },
+        'SQL joins': { english: 'Joins reference answer.', chinese: '连接的参考答案。', materialKey },
+        'Python types': { english: 'Types reference answer.', chinese: '类型的参考答案。', materialKey },
+      } };
+    const before = structuredClone(library);
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    const prepareBankAnswer = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel: vi.fn() });
+    await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel library={library}
+      sessions={[current]} current={current} hasLegacyFile={false} {...callbacks} /></I18nProvider>));
+    const button = (name: string) => [...container.querySelectorAll('button')].find(b => b.textContent === name);
+    const click = async (name: string) => await act(async () => {
+      const control = button(name);
+      expect(control).toBeDefined();
+      control!.focus();
+      control!.click();
+    });
+    const search = container.querySelector<HTMLInputElement>('[data-library="search"]')!;
+    const filter = container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    const setSearch = async (value: string) => await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const setFilter = async (value: string) => await act(async () => {
+      filter.value = value;
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const visibleQuestions = () => [...container.querySelectorAll('.practice-question')].map(node => node.textContent);
+    await click('题库');
+    await click('只看题目');
+    await setSearch('SQL');
+    await setFilter('ready');
+    expect(visibleQuestions()).toEqual(['SQL keys', 'SQL joins']);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      await click('随机抽一题');
+      expect(visibleQuestions()).toEqual(['SQL keys']);
+      expect(container.querySelector('.practice-draw-announcement')?.textContent).toContain('SQL keys');
+      expect(document.activeElement).toBe(button('随机换一题'));
+      expect(container.textContent).not.toContain('Keys reference answer.');
+      await click('查看已保存答案');
+      expect(container.textContent).toContain('Keys reference answer.');
+      await click('随机换一题');
+      expect(visibleQuestions()).toEqual(['SQL joins']);
+      expect(container.textContent).not.toMatch(/Keys reference answer|Joins reference answer/);
+      await click('返回题目列表');
+      expect(document.activeElement).toBe(button('随机抽一题'));
+      expect(visibleQuestions()).toEqual(['SQL keys', 'SQL joins']);
+      await click('随机抽一题');
+      await setSearch('joins');
+      expect(visibleQuestions()).toEqual(['SQL joins']);
+      expect(button('返回题目列表')).toBeUndefined();
+      await click('随机抽一题');
+      await click('查看已保存答案');
+      await click('重练这道题');
+      expect(visibleQuestions()).toEqual(['SQL joins']);
+      expect(container.textContent).not.toContain('Joins reference answer.');
+      await setFilter('pending');
+      expect(visibleQuestions()).toEqual([]);
+      expect(button('随机抽一题')).toBeUndefined();
+      expect(container.textContent).toContain('没有符合条件的题目');
+    } finally {
+      random.mockRestore();
+    }
+    expect(library).toEqual(before);
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(prepareBankAnswer).not.toHaveBeenCalled();
+  });
+
   it('keeps a pending question mounted while both draft languages are entered and saved', async () => {
     const question = 'Synthetic practice?';
     const current = { id: 'A', name: 'Practice', createdAt: 1, turns: [], resumeText: 'Synthetic CV' };
