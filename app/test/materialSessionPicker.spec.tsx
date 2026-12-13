@@ -15,9 +15,10 @@ it.each(['zh', 'en'] as const)('distinguishes identically named saved material s
   document.body.append(container);
   const root = createRoot(container);
   const sessions: StoredSession[] = [
-    { id: 'a', name: 'Synthetic Interview', createdAt: 1735689600000, turns: [], jdName: 'Role A', jdText: 'Synthetic JD A', resumeName: 'CV A', resumeText: 'Synthetic CV A' },
-    { id: 'b', name: 'Synthetic Interview', createdAt: 1735689600000, turns: [], jdName: 'Role B', jdText: 'Synthetic JD B', resumeName: 'CV B', resumeText: 'Synthetic CV B' },
-    { id: 'c', name: 'Synthetic Interview', createdAt: 1735689600000, turns: [], jdName: 'Role B', jdText: 'Synthetic JD C', resumeName: 'CV C', resumeText: 'Synthetic CV C' },
+    { id: 'a', name: 'Synthetic Interview', createdAt: Date.parse('2026-12-12T15:59:00Z'), turns: [], jdName: 'Role A', jdText: 'Synthetic JD A', resumeName: 'CV A', resumeText: 'Synthetic CV A' },
+    { id: 'b', name: 'Synthetic Interview', createdAt: Date.parse('2026-12-12T16:01:00Z'), turns: [], jdName: 'Role B', jdText: 'Synthetic JD B', resumeName: 'CV B', resumeText: 'Synthetic CV B' },
+    { id: 'c', name: 'Synthetic Interview', createdAt: Date.parse('2026-12-12T16:01:00Z'), turns: [], jdName: 'Role B', jdText: 'Synthetic JD C', resumeName: 'CV C', resumeText: 'Synthetic CV C' },
+    { id: 'unknown', name: 'Synthetic Interview', createdAt: NaN, turns: [] },
   ];
   const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
   try {
@@ -30,7 +31,11 @@ it.each(['zh', 'en'] as const)('distinguishes identically named saved material s
     expect(new Set(options.map(option => option.textContent)).size).toBe(3);
     expect(options[0].textContent).toContain('Role A');
     expect(options[1].textContent).toContain('Role B');
-    expect(options[2].textContent).toContain('2025');
+    expect(options[0].textContent).toContain('2026-12-12 23:59');
+    expect(options[1].textContent).toContain('2026-12-13 00:01');
+    expect(options[2].textContent).toContain('2026-12-13 00:01');
+    for (const option of options) expect(option.textContent).toContain(lang === 'zh' ? '北京时间' : 'UTC+08:00');
+    expect([...select.options].find(option => option.value === 'unknown')?.textContent).toContain(lang === 'zh' ? '时间未知' : 'Unknown time');
     expect(options.map(option => option.textContent).join(' ')).not.toContain('Synthetic JD');
     await act(async () => { select.value = 'c'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(container.querySelector<HTMLTextAreaElement>('[data-library="resume"]')!.value).toBe('Synthetic CV C');

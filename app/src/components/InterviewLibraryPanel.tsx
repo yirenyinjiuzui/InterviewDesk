@@ -5,6 +5,7 @@ import { PERSONAL_INFO_CATEGORIES } from '../../shared/sessionMaterials';
 import { answerForMaterial, bankMaterialKey, generalBankKey, validAnswerLanguages, parseBankAnswer, bankAnswerText } from '../../shared/interviewBank';
 import { technicalKnowledge } from '../../shared/technicalKnowledge';
 import { useT } from '../i18n';
+import { formatReviewTime } from './ReviewTranscriptExport';
 
 export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFile, onSave, onApply, onClose }: {
   library: InterviewLibrary; sessions: StoredSession[]; current?: StoredSession | null; hasLegacyFile: boolean;
@@ -15,10 +16,12 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const t = useT(), zh = t.uiLang === 'zh';
   // Names alone are not unique: a saved session picker must make otherwise
   // identical interviews distinguishable without exposing material contents.
-  const sessionDate = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   const materialSourceLabel = (session: StoredSession, index: number) => {
-    const created = new Date(session.createdAt);
-    const date = Number.isFinite(created.getTime()) ? sessionDate.format(created) : (zh ? '时间未知' : 'Unknown time');
+    // Match history's creation day even when the operating system is elsewhere.
+    const stamp = formatReviewTime(session.createdAt, zh, true);
+    const date = stamp.endsWith('+08:00')
+      ? stamp.replace('T', ' ').replace(/:\d{2}\.\d{3}\+08:00$/, '') + (zh ? '（北京时间）' : ' (UTC+08:00)')
+      : stamp;
     return [`#${index + 1} ${session.name}`, session.jdName || (session.jdText ? (zh ? '已填写 JD' : 'JD provided') : (zh ? '无岗位资料' : 'No job material')), date].join(' · ');
   };
   const dialog = useRef<HTMLDialogElement>(null);
