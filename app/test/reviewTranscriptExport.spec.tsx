@@ -99,3 +99,57 @@ it('requires explicit action on a stopped session; failure is visible and retry 
     Reflect.deleteProperty(navigator, 'clipboard');
   }
 });
+
+
+it('shows an opt-in clipboard fallback for only the explicitly selected stopped transcript', async () => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const readText = vi.fn().mockResolvedValue('UNRELATED CLIPBOARD');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText, readText } });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  const selected = { ...session, segments: session.segments!.slice(0,1) };
+  const shifted = { ...session, segments: session.segments!.slice(1) };
+  const render = async (value = selected, recording = false) => {
+    await act(async () => root.render(<I18nProvider lang="zh"><ReviewTranscriptExport
+      session={value} recording={recording} selectedOnly utcPlus8/></I18nProvider>));
+  };
+  const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label);
+  const click = async (label: string) => await act(async () => {
+    const control = button(label);
+    expect(control).toBeDefined();
+    control!.click();
+  });
+  try {
+    await render();
+    expect(button('查看原文纯文本')).toBeUndefined();
+    await click('复制已选 1 段原文');
+    expect(container.querySelector('textarea')).toBeNull();
+    await click('查看原文纯文本');
+    const manual = container.querySelector('textarea')!;
+    expect(manual.readOnly).toBe(true);
+    expect(manual.value).toBe(formatReviewTranscript(selected, true, false, true, true));
+    expect(manual.value).not.toMatch(/Second sentence|TRANSLATION|PRIVATE|GENERATED|UNRELATED/);
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(readText).toHaveBeenCalledTimes(1);
+    await click('隐藏原文纯文本');
+    expect(container.querySelector('textarea')).toBeNull();
+    await click('查看原文纯文本');
+    await render(shifted);
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(button('查看原文纯文本')).toBeUndefined();
+    writeText.mockRejectedValueOnce(new Error('permission denied'));
+    await click('复制已选 1 段原文');
+    await click('查看原文纯文本');
+    expect(container.querySelector('textarea')?.value).toContain('Second sentence');
+    expect(container.querySelector('textarea')?.value).not.toContain('第一句');
+    await render(shifted, true);
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(button('查看原文纯文本')).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
