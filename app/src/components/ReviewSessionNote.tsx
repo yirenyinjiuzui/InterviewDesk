@@ -30,6 +30,7 @@ function NoteDialog({ session, draftState, onDraftChange, onSave, onClose }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
+  const restoreFocusAfterSave = useRef(false);
   const saved = session.reviewNote ?? '';
   const draft = draftState?.text ?? saved;
   const [saving, setSaving] = useState(false);
@@ -41,6 +42,15 @@ function NoteDialog({ session, draftState, onDraftChange, onSave, onClose }: {
     // The least destructive action gets focus before the next key press.
     if (discard) keepButton.current?.focus();
   }, [discard]);
+  useLayoutEffect(() => {
+    if (saving || !restoreFocusAfterSave.current) return;
+    restoreFocusAfterSave.current = false;
+    const modal = dialog.current;
+    // Disabling the active Save button can leave Chromium focused on BODY.
+    // Restore a usable target after the controls are enabled, but never
+    // override focus that already remains inside this dialog.
+    if (modal?.open && !modal.contains(modal.ownerDocument.activeElement)) editor.current?.focus();
+  }, [saving, message]);
   const keepEditing = () => {
     setDiscard(false);
     editor.current?.focus();
@@ -53,6 +63,7 @@ function NoteDialog({ session, draftState, onDraftChange, onSave, onClose }: {
   };
   const save = async () => {
     if (!dirty || saving) return;
+    restoreFocusAfterSave.current = true;
     setSaving(true); setMessage(''); setDiscard(false);
     try {
       await onSave(draft);

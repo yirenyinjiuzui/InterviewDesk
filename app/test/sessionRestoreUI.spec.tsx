@@ -239,7 +239,7 @@ it('saves manual review notes explicitly in the selected stopped session; failed
     const closeWithEscape = async (options: KeyboardEventInit = {}) => act(async () => {
       const dialog = note().closest('dialog')!;
       const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...options });
-      if (!document.activeElement!.dispatchEvent(key) || options.isComposing) return;
+      if (!document.activeElement!.dispatchEvent(key) || options.isComposing || !dialog.contains(document.activeElement)) return;
       // jsdom lacks native modal close watchers. Model the desktop sequence:
       // the first cancel can be prevented; a second Escape need not be cancelable.
       const cancel = new Event('cancel', { cancelable: platformCloseRequests++ === 0 });
@@ -272,10 +272,40 @@ it('saves manual review notes explicitly in the selected stopped session; failed
     await click('继续编辑');
     expect(document.activeElement).toBe(note());
     expect(saveSessions).not.toHaveBeenCalled();
-    await click('保存笔记');
+    const startSaveWithFocusedButton = async (mode: 'keyboard' | 'mouse') => {
+      const saveButton = [...container.querySelectorAll('dialog button')].find(button => button.textContent === '保存笔记') as HTMLButtonElement;
+      expect(saveButton.disabled).toBe(false);
+      saveButton.focus();
+      await act(async () => {
+        if (mode === 'keyboard') {
+          expect(saveButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))).toBe(true);
+        }
+        // jsdom does not provide Enter's native button activation.
+        saveButton.click();
+      });
+      expect(saveButton.disabled).toBe(true);
+      // Match Chromium's focus loss when the active save button is disabled.
+      if (document.activeElement !== document.body) {
+        const focusSink = document.body.appendChild(document.createElement('button'));
+        focusSink.focus();
+        focusSink.blur();
+        focusSink.remove();
+      }
+      expect(document.activeElement).toBe(document.body);
+    };
+    let finishSave!: () => void;
+    saveSessions.mockImplementationOnce(data => new Promise<void>(resolve => {
+      finishSave = () => { store.save(data); resolve(); };
+    }));
+    await startSaveWithFocusedButton('keyboard');
+    await act(async () => finishSave());
     expect(container.textContent).toContain('已保存到本场历史');
     expect(new SessionStore(file).load().sessions.map(s => s.reviewNote)).toEqual(['复盘 A\n进一步练习', '原笔记 B']);
     expect(new SessionStore(file).load().sessions.map(s => s.segments)).toEqual(history.sessions.map(s => s.segments));
+    await closeWithEscape();
+    expect(note()).toBeNull();
+    expect(document.activeElement?.textContent).toBe('复盘：个人笔记');
+    await click('复盘：个人笔记');
     await edit('未保存的新编辑');
     await click('关闭'); await click('放弃未保存修改');
     await click('复盘：个人笔记');
@@ -290,7 +320,7 @@ it('saves manual review notes explicitly in the selected stopped session; failed
     let rejectSave!: (error: Error) => void;
     saveSessions.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectSave = reject; }));
     await edit('未保存 B');
-    await click('保存笔记');
+    await startSaveWithFocusedButton('mouse');
     const attemptedSaves = saveSessions.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(saveSessions).toHaveBeenCalledTimes(attemptedSaves);
@@ -299,9 +329,24 @@ it('saves manual review notes explicitly in the selected stopped session; failed
     expect(container.textContent).toContain('保存失败');
     expect(note().value).toBe('未保存 B');
     expect(readFileSync(file)).toEqual(diskBeforeFailure);
-    await click('保存笔记');
+    await closeWithEscape();
+    expect(document.activeElement).toBe(keepEditing());
+    await closeWithEscape();
+    expect(document.activeElement).toBe(note());
+    expect(note().value).toBe('未保存 B');
+    saveSessions.mockImplementationOnce(data => new Promise<void>(resolve => {
+      finishSave = () => { store.save(data); resolve(); };
+    }));
+    await startSaveWithFocusedButton('mouse');
+    const dialog = note().closest('dialog')!;
+    dialog.tabIndex = -1;
+    dialog.focus();
+    expect(document.activeElement).toBe(dialog);
+    await act(async () => finishSave());
+    expect(document.activeElement).toBe(dialog);
     expect(new SessionStore(file).load().sessions.map(s => s.reviewNote)).toEqual(['复盘 A\n进一步练习', '未保存 B']);
-    await click('关闭');
+    await closeWithEscape();
+    expect(note()).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(401));
     expect(new SessionStore(file).load().sessions.map(s => s.reviewNote)).toEqual(['复盘 A\n进一步练习', '未保存 B']);
     expect(prewarm.mock.calls.every(args => !JSON.stringify(args).includes('进一步练习') && !JSON.stringify(args).includes('未保存 B'))).toBe(true);
