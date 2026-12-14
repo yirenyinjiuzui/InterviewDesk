@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,4 +105,41 @@ it('warns about a missing selected session without exposing identifiers', () => 
   expect(result.exitCode).toBe(0);
   expect(result.message).toContain('WARNING');
   expect(result.message).not.toContain('PRIVATE-ID');
+});
+
+
+it('compares the exact validated backup bytes when an expected SHA-256 is supplied', () => {
+  const data = { sessions: [{ id: 'A', name: 'SYNTHETIC-HISTORY', createdAt: 1, turns: [] }], currentId: 'A' };
+  const bytes = Buffer.from('\ufeff' + JSON.stringify(data, null, 2).replace(/\n/g, '\r\n'));
+  const expected = createHash('sha256').update(bytes).digest('hex').toUpperCase();
+  writeFileSync(file, bytes);
+  const args = [file, '--expect-sha256', expected];
+  const match = checkHistoryBackup(args);
+  expect(match).toMatchObject({ exitCode: 0, message: expect.stringContaining('SHA-256 matches') });
+  expect(match.message).toContain('Sessions: 1');
+  expect(match.message).not.toContain(expected);
+  expect(match.message).not.toContain(file);
+  expect(match.message).not.toContain('SYNTHETIC-HISTORY');
+  expect(readFileSync(file)).toEqual(bytes);
+  const changed = Buffer.from(JSON.stringify(data, null, 2));
+  writeFileSync(file, changed);
+  const mismatch = checkHistoryBackup(args);
+  expect(mismatch).toMatchObject({ exitCode: 1, message: expect.stringContaining('SHA-256 does not match') });
+  expect(mismatch.message).not.toContain(expected);
+  expect(mismatch.message).not.toContain(file);
+  expect(readFileSync(file)).toEqual(changed);
+  expect(checkHistoryBackup([file])).toMatchObject({ exitCode: 0, message: expect.not.stringContaining('SHA-256') });
+  expect(readdirSync(dir)).toEqual(['测试 backup.json']);
+});
+
+it('does not accept malformed history with a matching checksum or malformed checksum options', () => {
+  const bytes = Buffer.from('{"sessions":[');
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  writeFileSync(file, bytes);
+  expect(checkHistoryBackup([file, '--expect-sha256', hash]))
+    .toMatchObject({ exitCode: 1, message: expect.stringContaining('not complete, valid JSON') });
+  for (const args of [[file, '--expect-sha256'], [file, '--expect-sha256', 'not-a-checksum'], [file, '--sha256', hash]]) {
+    expect(checkHistoryBackup(args).exitCode).toBe(2);
+  }
+  expect(readFileSync(file)).toEqual(bytes);
 });
