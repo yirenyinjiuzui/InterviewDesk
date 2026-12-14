@@ -40,6 +40,15 @@ npm run --silent check:history-backup -- "D:\我的备份\sessions.json"
 
 检查使用本版本读取历史的相同校验逻辑，只输出会话数量、类型、含转录场次数、转录总段数、含已保存非空个人笔记的面试场次数（含仅笔记无转录的场次数）等汇总，不打印会话内容。找不到文件、无法读取或结构损坏时返回非零退出码；有效的空历史与不存在的文件不同。检查不会修改、恢复或上传文件，也不会启动 Electron。它仅检查会话 JSON 的可读性，不代表模型设置、独立题库 SQLite 或整个资料目录备份完整，也不保证恢复后的全部功能正常。
 
+如果要确认副本和原文件逐字节一致，可以在应用**完全退出后**，用 PowerShell 记录源文件的 SHA-256，再检查副本：
+
+```powershell
+$expected = (Get-FileHash -Algorithm SHA256 -LiteralPath "$env:APPDATA\MeetingCopilot\sessions.json").Hash
+npm run --silent check:history-backup -- "D:\我的备份\sessions.json" --expect-sha256 $expected
+```
+
+工具只核对已读取并通过结构检查的副本，不打印路径、内容或哈希值。即使会话数量相同，改动换行或 UTF-8 BOM 也会得到不同哈希。若不匹配，保留两份文件并检查来源或重新复制，不要覆盖原件。没有可信原哈希时仍可用上面的普通检查，它只验证结构可读。
+
 ## 从源码运行
 
 在 Windows x64 安装 Node.js 22、npm 和 Python 3.11。原生截图与鼠标辅助程序使用 Windows 的 .NET Framework 4.x C# 编译器。在仓库根目录运行：
