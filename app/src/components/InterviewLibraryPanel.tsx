@@ -130,8 +130,26 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     finally { preparing.current = false; preparationId.current = ''; setBusy(false); }
   };
   const stopPreparation = () => { preparing.current = false; if (preparationId.current) window.mc.llmCancel(preparationId.current); setMessage(zh ? '已停止，已完成的答案已保存。' : 'Stopped. Completed answers are saved.'); };
-  const useSession = (s: StoredSession) => setDraft((old) => ({ ...old, resumeName: s.resumeName ?? s.kbName ?? '',
-    resumeText: s.resumeText ?? s.kbText ?? '', resumeSource: s.name, jdName: s.jdName || '', jdText: s.jdText || '', jdSource: s.name }));
+  const useSession = (s: StoredSession) => {
+    const resumeText = s.resumeText ?? s.kbText ?? '';
+    const jdText = s.jdText ?? '';
+    const hasResume = !!resumeText.trim();
+    const hasJd = !!jdText.trim();
+    if (!hasResume && !hasJd) {
+      setMessage(zh ? '该会话没有可导入的简历或 JD，草稿未改动。' : 'This session has no resume or job description to import. The draft is unchanged.');
+      return;
+    }
+    setDraft(old => ({
+      ...old,
+      ...(hasResume ? { resumeName: s.resumeName ?? s.kbName ?? '', resumeText, resumeSource: s.name } : {}),
+      ...(hasJd ? { jdName: s.jdName ?? '', jdText, jdSource: s.name } : {}),
+    }));
+    setMessage(hasResume && hasJd
+      ? (zh ? '简历和 JD 已导入草稿。' : 'Resume and job description imported into the draft.')
+      : hasResume
+        ? (zh ? '已导入简历，原 JD 保留。' : 'Resume imported. The existing job description was kept.')
+        : (zh ? '已导入 JD，原简历保留。' : 'Job description imported. The existing resume was kept.'));
+  };
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '面试资料' : 'Interview materials'} onCancel={(e) => { e.preventDefault(); onClose(); }}>
     <section className="settings library-panel">
       <div className="material-panel-head"><h2>{zh ? '面试资料' : 'Interview materials'}</h2><button className="btn btn-sm" onClick={onClose}>{zh ? '关闭' : 'Close'}</button></div>
@@ -140,6 +158,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         <p className="settings-hint">{zh ? '简历可用于本场和以后的新面试。岗位 JD 仅用于本场，新建面试时可粘贴或导入新的 JD。' : 'The resume applies to this and future interviews. Paste or import a separate job description for each session.'}</p>
         {current && <p className="settings-hint">{zh ? '本场：' : 'This session: '}{current.resumeName || (zh ? '无简历' : 'No resume')} · {current.jdName || (current.jdText ? (zh ? '已填写本场 JD' : 'Session JD provided') : (zh ? '无岗位资料' : 'No job material'))}</p>}
         <details className="material-help"><summary>{zh ? '从已有会话导入' : 'Import from a saved session'}</summary>
+          <p className="settings-hint">{zh ? '只替换所选会话中有正文的资料；未提供的一项保留当前草稿。保存前可继续编辑。' : 'Only materials with text in the selected session replace draft fields. You can edit the draft before saving.'}</p>
           <select className="session-select" aria-label={zh ? '从已有会话导入' : 'Import saved materials'} value="" onChange={(e) => {
             const source = e.target.value;
             if (source === 'legacy-global-resume') void importFile('legacy');
