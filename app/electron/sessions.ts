@@ -5,6 +5,7 @@
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
+import { createHash } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import type { SessionsFile, SessionsLoadResult } from '../shared/protocol';
 
@@ -142,6 +143,13 @@ export class SessionStore {
     const history = this.load();
     // Use the successful read's own snapshot, not a separate file existence check.
     return { ...history, existingFile: this.lastRead !== null };
+  }
+
+  // Compare the raw bytes validated by load(), including a BOM or CRLF.
+  // Rereading or hashing reserialized JSON would check a different snapshot.
+  matchesLoadedSha256(expected: string): boolean {
+    return this.canSave === true && this.lastRead !== null &&
+      createHash('sha256').update(this.lastRead).digest('hex') === expected.toLowerCase();
   }
 
   save(data: SessionsFile): void {
