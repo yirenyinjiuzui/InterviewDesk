@@ -48,3 +48,54 @@ it.each(['zh', 'en'] as const)('distinguishes identically named saved material s
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['zh', 'en'] as const)('preserves the other draft field when a saved interview has only one kind of material (%s)', async (lang) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('mc', { llmCancel: vi.fn() });
+  Object.defineProperty(window.HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.open = true; } });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const current: StoredSession = { id: 'current', name: 'Current', createdAt: 1, turns: [],
+    resumeName: 'Current CV', resumeText: 'Current CV body', jdName: 'Current JD', jdText: 'Current JD body' };
+  const sessions: StoredSession[] = [
+    { id: 'jd-only', name: 'Only JD', createdAt: 2, turns: [], jdName: 'Source JD', jdText: 'New JD body', resumeText: ' \n' },
+    { id: 'resume-only', name: 'Only CV', createdAt: 3, turns: [], kbName: 'Legacy CV', kbText: 'New CV body' },
+    { id: 'empty', name: 'No material', createdAt: 4, turns: [], jdName: 'A title without content', jdText: '  ' },
+  ];
+  const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+  try {
+    await act(async () => root.render(<I18nProvider lang={lang}><InterviewLibraryPanel
+      library={{ resumeName: '', resumeText: '', resumeSource: '', questions: [] }}
+      current={current} sessions={sessions} hasLegacyFile={false} {...callbacks}
+    /></I18nProvider>));
+    const select = container.querySelector<HTMLSelectElement>('select.session-select')!;
+    const choose = (value: string) => act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const field = (key: string) => container.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-library="${key}"]`)!.value;
+    await choose('jd-only');
+    expect([field('name'), field('resume'), field('jd-name'), field('jd')]).toEqual(['Current CV', 'Current CV body', 'Source JD', 'New JD body']);
+    expect(container.querySelector('[role="status"]')?.textContent).toMatch(lang === 'zh' ? /原简历保留/ : /existing resume was kept/i);
+    await choose('resume-only');
+    expect([field('name'), field('resume'), field('jd-name'), field('jd')]).toEqual(['Legacy CV', 'New CV body', 'Source JD', 'New JD body']);
+    expect(container.querySelector('[role="status"]')?.textContent).toMatch(lang === 'zh' ? /原 JD 保留/ : /existing job description was kept/i);
+    await choose('empty');
+    expect([field('name'), field('resume'), field('jd-name'), field('jd')]).toEqual(['Legacy CV', 'New CV body', 'Source JD', 'New JD body']);
+    expect(container.querySelector('[role="status"]')?.textContent).toMatch(lang === 'zh' ? /草稿未改动/ : /draft is unchanged/i);
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    const save = [...container.querySelectorAll('button')].find(button => /保存并用于本场|Save and use for this session/i.test(button.textContent ?? ''))!;
+    await act(async () => save.click());
+    expect(callbacks.onApply).toHaveBeenCalledWith(expect.objectContaining({ resumeText: 'New CV body', resumeSource: 'Only CV', jdText: 'New JD body', jdSource: 'Only JD' }), {});
+    expect(callbacks.onSave).toHaveBeenCalledWith(expect.objectContaining({ resumeText: 'New CV body' }));
+    expect(sessions[0].resumeText).toBe(' \n');
+    expect(current.resumeText).toBe('Current CV body');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
