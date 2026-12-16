@@ -435,6 +435,12 @@ export function App() {
       } else if (ev.kind === 'status') {
         setAsr((s) => ({ ...s, workerState: ev.state }));
       } else if (ev.kind === 'error') {
+        const speaker = ev.interruptedSpeaker;
+        if (speaker) {
+          if (ev.sessionId !== sid) return; // A delayed disconnect belongs to the old interview.
+          if (speaker === 'me') candidatePartialSession.current = undefined;
+          setPartials((p) => ({ ...p, [speaker]: undefined }));
+        }
         setAsr((s) => ({ ...s, phase: ev.fatal ? 'error' : s.phase, lastError: ev.message }));
       } else if (ev.kind === 'partial') {
         setHud((old) => ({ ...old, lastAsrFirstMs: measuredMs(ev.firstTextTs, ev.speechStartTs) }));
