@@ -25,7 +25,7 @@ import {
   reindexSegments,
   type TranscriptSegment,
 } from '../shared/transcript';
-import { actualTranscript, advanceQuestion, autoQuestion, emptyQuestion, isDuplicateFinal, markQuestionHandled, QUESTION_SETTLE_MS, questionKey, startsSeparateQuestion, type InterviewQuestionState } from '../shared/interviewQuestion';
+import { actualTranscript, advanceQuestion, autoQuestion, emptyQuestion, isDuplicateFinal, markQuestionHandled, partialGraceMs, QUESTION_SETTLE_MS, questionKey, startsSeparateQuestion, type InterviewQuestionState } from '../shared/interviewQuestion';
 import { captureKindForPlatform } from '../shared/platform';
 import { deriveServiceHealth } from '../shared/healthState';
 import { LoopbackCapture } from './audio/loopbackCapture';
@@ -596,7 +596,7 @@ export function App() {
 
   // Dispatch only confirmed questions; a following partial gets a bounded grace period.
   const questionState = questions[currentId] ?? emptyQuestion();
-  const interviewerSpeaking = !!partials.them;
+  const interviewerGraceMs = partialGraceMs(partials.them);
   const candidateSpeaking = !!partials.me;
   const pendingDeadline = useRef<{ sid: string; startTs: number; at: number } | null>(null);
   useEffect(() => {
@@ -617,14 +617,14 @@ export function App() {
     }
     // A new partial may keep changing for seconds after a complete question.
     // Give it a brief chance to finalize, without starving the confirmed question.
-    const at = pendingDeadline.current.at + (interviewerSpeaking ? QUESTION_SETTLE_MS : 0);
+    const at = pendingDeadline.current.at + interviewerGraceMs;
     const timer = setTimeout(() => {
       if (currentIdRef.current === sid && autoQuestion(questionsRef.current[sid] ?? emptyQuestion()) === question) {
         askLlm('continuous', question, block);
       }
     }, Math.max(0, at - performance.now()));
     return () => clearTimeout(timer);
-  }, [continuous, workspace, currentId, questionState, interviewerSpeaking, candidateSpeaking, askLlm, recordTrace]);
+  }, [continuous, workspace, currentId, questionState, interviewerGraceMs, candidateSpeaking, askLlm, recordTrace]);
 
   useEffect(() => {
     setContinuous(false);

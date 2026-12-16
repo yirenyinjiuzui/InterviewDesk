@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { actualTranscript, advanceQuestion, autoQuestion, emptyQuestion, isDuplicateFinal, markQuestionHandled } from '../shared/interviewQuestion';
+import { actualTranscript, advanceQuestion, autoQuestion, emptyQuestion, isDuplicateFinal, markQuestionHandled, partialGraceMs, QUESTION_SETTLE_MS } from '../shared/interviewQuestion';
 import { isLikelyQuestion } from '../shared/textHeuristics';
 import { buildAnswerMessages, buildMemoUpdateMessages } from '../electron/llm/prompts';
 import type { TranscriptSegment } from '../shared/transcript';
 const seg = (text: string, startTs = 0, speaker: 'me' | 'them' = 'them'): TranscriptSegment => ({ id: startTs, text, startTs, endTs: startTs + 1000, speaker });
 
 describe('complete interview questions', () => {
+  it('gives an explicit live qualifier time to finish without holding other questions', () => {
+    expect(partialGraceMs()).toBe(0);
+    expect(partialGraceMs('One more thing')).toBe(QUESTION_SETTLE_MS);
+    // Offsets from the two-channel interview replay fixture, in milliseconds.
+    const firstEnd = 4516, qualifierEnd = 7242, followUpStart = 9392;
+    for (const text of ['重点讲', '尤其是', ' Specifically,', 'in particular']) {
+      const deadline = QUESTION_SETTLE_MS + partialGraceMs(text);
+      expect(deadline).toBeGreaterThan(qualifierEnd - firstEnd);
+      expect(deadline).toBeLessThan(followUpStart - firstEnd);
+    }
+  });
+
   it('keeps the project qualifier with the first question and opens the later follow-up separately', () => {
     const first = advanceQuestion(emptyQuestion(), seg('介绍一下你的项目。', 3000));
     const ack = advanceQuestion(first, seg('嗯。', 4200, 'me'));
