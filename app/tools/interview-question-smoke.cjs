@@ -84,6 +84,13 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  const projectStart = audioTs;
  await final('介绍一下你的项目。', 'them', projectStart);
  await final('嗯。', 'me', projectStart + 1100);
+ await partial('重点讲');
+ await partial('I was', 'me');
+ await sleep(2300);
+ assert.equal(answers().length,0,'speaking candidate holds the question');
+ await emit({kind:'error',interruptedSpeaker:'me',message:'mic stream disconnected',fatal:false});
+ await sleep(350);
+ assert.equal(answers().length,0,'a microphone disconnect must not dispatch before the live qualifier settles');
  await final('重点讲你负责的部分。', 'them', projectStart + 1950);
  // Cloud recognition can deliver both questions before the local settle timer fires.
  await final('你怎么验证效果？', 'them', projectStart + 5100);
