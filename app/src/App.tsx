@@ -780,6 +780,11 @@ export function App() {
   }, [patchSession, updateQuestion]);
 
   const clearAnswers = useCallback(() => {
+    if (settingsRef.current?.ui.workspace === 'written') {
+      // Ignore pending picks, including errors, and allow a fresh capture immediately.
+      captureGeneration.current++;
+      lastCaptureAt.current = -Infinity;
+    }
     for (const turn of sessionsRef.current.find((s) => s.id === currentIdRef.current)?.turns ?? []) remainingModels.current.delete(turn.id);
     patchSession(currentIdRef.current, clearSessionAnswers);
   }, [patchSession]);
