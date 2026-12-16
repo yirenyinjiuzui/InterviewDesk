@@ -99,7 +99,8 @@ export class AsrHost {
           this.emit({ kind: 'status', state: msg.state, queuedSegments: msg.queuedSegments });
           break;
         case 'error':
-          this.emit({ kind: 'error', message: msg.message, fatal: msg.fatal });
+          this.emit({ kind: 'error', message: msg.message, fatal: msg.fatal,
+            interruptedSpeaker: msg.interruptedSpeaker, sessionId: msg.sessionId });
           break;
       }
     });

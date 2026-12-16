@@ -1,4 +1,4 @@
-import { appendSegment, type TranscriptSegment } from './transcript';
+import { appendSegment, DEFAULT_APPEND_OPTIONS, type TranscriptSegment } from './transcript';
 import { isLikelyQuestion, isOnlySmalltalk } from './textHeuristics';
 
 export interface InterviewQuestionState {
@@ -40,10 +40,20 @@ function isScreenCheckOnly(text: string): boolean {
 
 export const QUESTION_SETTLE_MS = 1100;
 
+function isQualifier(text: string): boolean {
+  return /^(?:重点|尤其|具体来说|特别是|specifically\b|in particular\b|with\b)/i.test(text.trim());
+}
+
+/** Keep a live qualifier with the question, even if the microphone drops mid-sentence. */
+export function partialGraceMs(text?: string): number {
+  if (!text) return 0;
+  return isQualifier(text) ? DEFAULT_APPEND_OPTIONS.mergeWindowMs : QUESTION_SETTLE_MS;
+}
+
 export function startsSeparateQuestion(previous: TranscriptSegment, text: string, startTs?: number): boolean {
   // A punctuation mark alone cannot distinguish a follow-up from a qualifier.
   return startTs !== undefined && startTs - previous.endTs >= QUESTION_SETTLE_MS &&
-    !/^(?:重点|尤其|具体来说|特别是|specifically\b|in particular\b|with\b)/i.test(text.trim()) &&
+    !isQualifier(text) &&
     isLikelyQuestion(previous.text) && isLikelyQuestion(text.trim().replace(/[?？.!。！]+$/u, '')) &&
     !isScreenCheckOnly(text);
 }

@@ -438,6 +438,9 @@ export interface AsrErrorEvent {
   kind: 'error';
   message: string;
   fatal: boolean;
+  /** The disconnected stream can no longer finalize this speaker's live partial. */
+  interruptedSpeaker?: Speaker;
+  sessionId?: string;
 }
 
 /** live streaming partial (transient; replaced by the final segment) */
