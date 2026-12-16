@@ -201,6 +201,21 @@ it('uses bounded retries, stops sending after capture stop, and resets on explic
   send({ type: 'capture', channel: 'them', active: true }); frame(); expect(state.sessions).toHaveLength(4);
 });
 
+it.each(['me', 'them'] as const)('reports which live stream disconnected (%s) and ignores stale errors after reconnect', async (channel) => {
+  const { send } = await boot();
+  const frame = () => send({ type: 'pcm', channel, sessionId: 'current', pcm: new Float32Array(1600), captureTs: Date.now() });
+  frame();
+  const previous = state.sessions[0];
+  previous.callbacks.onPartial('I was', { beginMs: 0 });
+  previous.callbacks.onError('unexpected close');
+  expect(state.port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', interruptedSpeaker: channel, sessionId: 'current' }));
+  for (let i = 0; i < 10; i++) { vi.advanceTimersByTime(100); frame(); }
+  expect(state.sessions).toHaveLength(2);
+  state.sessions[1].callbacks.onPartial('new speech', { beginMs: 0 });
+  previous.callbacks.onError('late close');
+  expect(state.port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'partial', speaker: channel, text: 'new speech' }));
+});
+
 it('retains all incoming frames during the retry delay in capture order', async () => {
   const { send, frame } = await boot(); frame();
   state.sessions[0].callbacks.onError('connection lost', [new Float32Array(1600).fill(-1)]);

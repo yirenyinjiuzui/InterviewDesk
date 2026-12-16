@@ -6,13 +6,42 @@ const appRoot = path.resolve(__dirname,'..');
 const electron = process.env.MC_TEST_EXE || require(path.join(appRoot,'node_modules/electron'));
 const WebSocket = require(path.join(appRoot,'node_modules/ws'));
 const assert = require('assert/strict');
+// A Windows automation run must be launched on a verified private desktop.
+function desktopGate(...args) {
+  if (process.platform !== 'win32') return;
+  const { MC_QA_GATE: gate, MC_QA_PYTHON: python } = process.env;
+  assert.ok(gate && python, 'Windows smoke test requires an isolated desktop verifier');
+  execFileSync(python, ['-E', '-P', '-B', '-X', 'utf8', gate, ...args.map(String)], { cwd: appRoot, windowsHide: true });
+}
+desktopGate('--driver');
+const noShortcuts = Object.fromEntries(['Toggle','Shot','Clear','Stop','Left','Right','Up','Down'].map(name => ['hotkey'+name,'']));
 const workDir = path.join(appRoot,'..','work');
 fs.mkdirSync(workDir,{recursive:true});
 const dir = fs.mkdtempSync(path.join(workDir,'item2-profile-'));
-fs.writeFileSync(path.join(dir,'settings.json'), JSON.stringify({version:2,onboarding:{schemaVersion:1,completed:true},ui:{workspace:'interview',stealth:false,lang:'zh'},asr:{backend:'cloud-realtime',realtime:{baseUrl:'wss://example.invalid/asr',model:'fixture'}}}));
+fs.writeFileSync(path.join(dir,'settings.json'), JSON.stringify({version:2,onboarding:{schemaVersion:1,completed:true},ui:{...noShortcuts,mouseX1:'',mouseX2:'',workspace:'interview',stealth:false,lang:'zh'},asr:{backend:'cloud-realtime',realtime:{baseUrl:'wss://example.invalid/asr',model:'fixture'}}}));
 let child,ws,mainWs,mainSeq=0,seq=0;const pending=new Map(), calls=[];
 const server=http.createServer(async(req,res)=>{let raw='';for await(const c of req)raw+=c;const body=JSON.parse(raw);calls.push({url:req.url,body,auth:req.headers.authorization});if(body.model==='hang'||(String(body.messages.at(-1).content).includes('pending fragment')&&!String(body.messages.at(-1).content).includes('finished detail')&&!body.messages[0].content.includes('备忘维护器')))return;res.setHeader('Content-Type','application/json');if(req.url.startsWith('/old')){res.statusCode=401;res.end('{}');return;}if(body.stream){res.setHeader('Content-Type','text/event-stream');res.end('data: '+JSON.stringify({choices:[{delta:{content:'I built a prototype.\n\n中文翻译：\n我做了一个原型。'}}]})+'\n\ndata: [DONE]\n\n');return;}res.end(JSON.stringify({choices:[{message:{content:'I built a prototype.\n\n中文翻译：\n我做了一个原型。'}}]}));});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const recognition = new WebSocket.Server({ server });
+const recognitionTasks = [];
+recognition.on('connection', socket => {
+  socket.pcmBytes = 0;
+  socket.on('message', (data, binary) => {
+    if (binary) { socket.pcmBytes += data.length; return; }
+    const { action } = JSON.parse(data.toString()).header;
+    if (action === 'run-task') {
+      socket.send(JSON.stringify({ header: { event: 'task-started' } }));
+      recognitionTasks.push(socket);
+    } else if (action === 'finish-task') {
+      socket.send(JSON.stringify({ header: { event: 'task-finished' } }));
+    }
+  });
+});
+function sendRecognition(socket, text, final = false) {
+  const endMs = socket.pcmBytes / 32; // 16 kHz, 16-bit mono PCM bytes per millisecond
+  const sentence = { text, sentence_end: final, begin_time: Math.max(0, endMs - 100), end_time: endMs };
+  socket.send(JSON.stringify({ header: { event: 'result-generated' }, payload: { output: { sentence } } }));
+}
 const wait=async fn=>{for(let i=0;i<100;i++){const value=await fn();if(value)return value;await sleep(100);}throw Error('Timed out');};
 const cmd=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});
 const ev=async expression=>{const r=await cmd('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
@@ -21,12 +50,15 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;
  const debugServer=http.createServer();await new Promise(r=>debugServer.listen(0,'127.0.0.1',r));const debugPort=debugServer.address().port;await new Promise(r=>debugServer.close(r));
  const nodePortServer=http.createServer();await new Promise(r=>nodePortServer.listen(0,'127.0.0.1',r));const nodePort=nodePortServer.address().port;await new Promise(r=>nodePortServer.close(r));
- child=spawn(electron,[...(process.env.MC_TEST_EXE?[]:[appRoot]),`--remote-debugging-port=${debugPort}`,`--inspect=127.0.0.1:${nodePort}`],{cwd:appRoot,env:{...process.env,MC_USERDATA:dir},stdio:['ignore','pipe','pipe'],windowsHide:true});
+ child=spawn(electron,[...(process.env.MC_TEST_EXE?[]:[appRoot]),'--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',`--remote-debugging-port=${debugPort}`,`--inspect=127.0.0.1:${nodePort}`],{cwd:appRoot,env:{...process.env,MC_USERDATA:dir},stdio:['ignore','pipe','pipe'],windowsHide:true});
+ desktopGate('--child', child.pid);
  let logs='';child.stdout.on('data',x=>logs+=x);child.stderr.on('data',x=>logs+=x);
  const tab=await wait(async()=>{try{return (await(await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find(x=>x.type==='page'&&x.url.includes('index.html'));}catch{return null;}});
+ desktopGate('--child', child.pid, debugPort, nodePort);
  ws=new WebSocket(tab.webSocketDebuggerUrl);await new Promise(r=>ws.once('open',r));ws.on('message',raw=>{const r=JSON.parse(raw);if(r.id&&pending.has(r.id)){const p=pending.get(r.id);pending.delete(r.id);r.error?p.reject(Error(JSON.stringify(r.error))):p.resolve(r.result);}});
  await wait(()=>ev('!!window.mc && !!document.querySelector(".workspace-tabs")'));
  const patch={llm:{baseUrl:`http://127.0.0.1:${port}/old`,model:'old',apiKey:'fixture-old',answerWithVision:true,answerLang:'english'},vision:{baseUrl:`http://127.0.0.1:${port}/disabled`,model:'disabled',apiKey:'fixture-disabled',interviewEnabled:false,additional:[{baseUrl:`http://127.0.0.1:${port}/active`,model:'active',apiKey:'fixture-active',interviewEnabled:true},{baseUrl:`http://127.0.0.1:${port}/second`,model:'second',apiKey:'fixture-second',interviewEnabled:false}]}};
+ patch.asr = { realtime:{ baseUrl:`ws://127.0.0.1:${port}/asr`, model:'fixture', apiKey:'fixture' } };
  await ev(`window.mc.setSettings(${JSON.stringify(patch)})`);await cmd('Page.reload');await sleep(700);await wait(()=>ev('!!document.querySelector(".workspace-tabs")'));
 
  const mainTarget=await wait(async()=>{try{return (await(await fetch(`http://127.0.0.1:${nodePort}/json`)).json())[0];}catch{return null;}});
@@ -52,12 +84,72 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  const projectStart = audioTs;
  await final('介绍一下你的项目。', 'them', projectStart);
  await final('嗯。', 'me', projectStart + 1100);
+ await partial('重点讲');
+ await partial('I was', 'me');
+ await sleep(2300);
+ assert.equal(answers().length,0,'speaking candidate holds the question');
+ await emit({kind:'error',interruptedSpeaker:'me',message:'mic stream disconnected',fatal:false});
+ await sleep(350);
+ assert.equal(answers().length,0,'a microphone disconnect must not dispatch before the live qualifier settles');
  await final('重点讲你负责的部分。', 'them', projectStart + 1950);
  // Cloud recognition can deliver both questions before the local settle timer fires.
  await final('你怎么验证效果？', 'them', projectStart + 5100);
  await wait(()=>answers().length===2);
  assert.deepEqual(await ev('[...document.querySelectorAll(".reading-question")].map(el=>el.textContent)'),
    ['介绍一下你的项目。重点讲你负责的部分。', '你怎么验证效果？']);
+ // Feed the fake audio device through both capture buttons. Each opens its own recognition socket.
+ await ev('navigator.mediaDevices.getDisplayMedia = () => navigator.mediaDevices.getUserMedia({audio:true}); true');
+ await click('▶ 开始');
+ const interviewer = await wait(() => recognitionTasks[0]?.pcmBytes && recognitionTasks[0]);
+ await click('麦克风');
+ const mic = await wait(() => recognitionTasks[1]?.pcmBytes && recognitionTasks[1]);
+ sendRecognition(mic, 'I was');
+ const live = speaker => ev(`document.querySelector('.bubble-${speaker}.bubble-live .bubble-text')?.textContent ?? ''`);
+ await wait(async () => (await live('me')) === 'I was');
+ sendRecognition(interviewer, 'Let us consider two questions');
+ await wait(async () => (await live('them')) === 'Let us consider two questions');
+ mic.terminate();
+ await wait(() => ev('!!document.querySelector(\'.tag-err[title*="streaming ASR (me)"]\')'));
+ const micAfterClose = await live('me');
+ const interviewerAfterClose = await live('them');
+ const beforeDisconnectQuestions = answers().length;
+ const questions = ['How would you test caching?', 'How would you test concurrency?'];
+ const settledAt = [Date.now()];
+ const readable = [null, null];
+ const observe = async () => {
+   const rows = await ev(`[...document.querySelectorAll('.turn')].map(el => ({
+     question: el.querySelector('.reading-question')?.textContent,
+     answer: el.querySelector('.turn-body')?.innerText ?? ''
+   }))`);
+   questions.forEach((q,i) => {
+     if (readable[i] === null && rows.some(row => row.question === q && row.answer.includes('I built a prototype.'))) {
+       readable[i] = Date.now() - settledAt[i];
+     }
+   });
+   return rows;
+ };
+ sendRecognition(interviewer, questions[0], true);
+ // The next partial holds the timer until its final. Dispatching the first
+ // question at that boundary also requires releasing the microphone's live ref.
+ sendRecognition(interviewer, 'One more thing');
+ await wait(async () => (await live('them')) === 'One more thing');
+ await sleep(1500);
+ settledAt.push(Date.now());
+ sendRecognition(interviewer, questions[1], true);
+ // Keep observing after both answers arrive to catch duplicates.
+ do { await observe(); await sleep(70); } while (Date.now() - settledAt[1] < 2600);
+ const rows = await observe();
+ const visibleCounts = questions.map(q => rows.filter(row => row.question === q && row.answer.includes('I built a prototype.')).length);
+ const asked = answers().slice(beforeDisconnectQuestions).map(call => call.body.messages.at(-1).content);
+ const counts = questions.map(question => asked.filter(prompt => prompt.includes(`“${question}”`)).length);
+ console.log(JSON.stringify({ micAfterClose, interviewerAfterClose, questions, counts, visibleCounts, mockFinalToSentenceMs: readable }));
+ assert.deepEqual(counts, [1, 1], 'each question after a microphone disconnect is answered once');
+ assert.deepEqual(visibleCounts, [1, 1], 'one complete first sentence is readable under each question');
+ assert.equal(asked.length, 2);
+ assert.equal(micAfterClose, '');
+ assert.equal(interviewerAfterClose, 'Let us consider two questions');
+ await click('录音中');
+ await click('● 停止');
  await ev('document.querySelector(".session-bar > button:first-of-type").click()');
  await wait(()=>ev('document.querySelectorAll(".turn").length===0'));
  await click('持续答');
@@ -67,11 +159,17 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await final('Could you describe');await partial('your latest');await sleep(1700);assert.equal(answers().length,0,'wait for unfinished partial');
  const started=Date.now();
  const complete=await final('your latest project and your role?');
- await sleep(850);await partial('Ok','me');await sleep(800);
- assert.equal(answers().length,0,'unfinished candidate speech holds automatic answering');
+ await sleep(850);await partial('Ok','me');
+ await emit({kind:'error',sessionId:'previous-session',interruptedSpeaker:'me',message:'late disconnect',fatal:false});
+ await emit({kind:'error',message:'unrelated warning',fatal:false});
+ await emit({kind:'error',interruptedSpeaker:'them',message:'interviewer stream disconnected',fatal:false});
+ await sleep(800);
+ assert.equal(await live('me'),'Ok','an interviewer disconnect leaves candidate speech active');
+ const whileSpeaking = answers().length;
+ assert.equal(whileSpeaking,0,'unfinished candidate speech holds automatic answering');
  const acknowledged=Date.now();await final('Okay.','me');await wait(()=>answers().length===1);
  const resumeMs=Date.now()-acknowledged;
- console.log(JSON.stringify({questionToRequestMs:Date.now()-started,acknowledgementToRequestMs:resumeMs}));
+ console.log(JSON.stringify({questionToRequestMs:Date.now()-started,acknowledgementToRequestMs:resumeMs,whileSpeaking,afterAcknowledgement:answers().length}));
  assert.ok(resumeMs<1100,'confirmed acknowledgement should release an already settled question');
  assert.match(answers()[0].body.messages.at(-1).content,/Could you describe your latest project and your role/);
  assert.equal(await ev('document.querySelector(".current-question").open'),false,'automatic generation keeps editor collapsed');
@@ -86,6 +184,9 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  assert.equal(await ev('document.querySelector(".current-question").open'),true,'manual correction opens editor');await sleep(1700);assert.equal(answers().length,2,'editing must pause automatic generation');assert.equal(await current(),'Explain RAG and embeddings?');
  await click('生成回答');await wait(()=>answers().length===3);assert.match(answers()[2].body.messages.at(-1).content,/Explain RAG and embeddings/);await sleep(1700);assert.equal(answers().length,3,'corrected answer must not auto-regenerate');
  await final('Next question, describe caching?');await partial('I will answer now','me');await sleep(1700);assert.equal(answers().length,3,'candidate speech cancels pending auto timer');await final('I will answer now','me');
+ await sleep(1300);
+ console.log(JSON.stringify({ afterSubstantiveCandidateFinal:answers().length - 3 }));
+ assert.equal(answers().length,3,'a substantive candidate final closes the pending question');
  await final('Next question, explain consistency?');await ev('window.mc.stopAllAnswers()');await sleep(1700);assert.equal(answers().length,3,'stop all suppresses pending automatic answer');
  const previousSession=await ev('document.querySelector(".session-select").value');
  await final('Next question, describe queues?');await ev(`document.querySelector('.session-bar > button:first-of-type').click()`);
@@ -133,5 +234,11 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await cmd('Emulation.setDeviceMetricsOverride',{width:640,height:700,deviceScaleFactor:1,mobile:false});await sleep(100);const image=await cmd('Page.captureScreenshot');fs.writeFileSync(path.join(dir,'current-question.png'),Buffer.from(image.data,'base64'));
  assert.equal(await ev('document.querySelector(".current-question").scrollWidth<=document.querySelector(".current-question").clientWidth'),true);
  console.log(JSON.stringify({ok:true,profile:dir,answers:answers().length,checks:['editor collapsed by default','collapse frees reading space','automatic questions stay collapsed','manual correction opens editor','greeting filter','wait for partial','complete multi-fragment question','duplicate final','follow-up actual speakers and AI suggestions','manual correction pauses and generates once','candidate speech cancels pending timer','stop suppresses pending answer','session switch cancels timer and isolates context','manual generation retained','superseded streaming answer cancelled','multiple models each receive one complete question','640px current question layout']}));
- }finally{mainWs?.close();ws?.close();if(child?.pid)try{execFileSync('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore'});}catch{}server.closeAllConnections();server.close();}
+ }finally{
+   mainWs?.close();ws?.close();
+   if (child?.pid && child.exitCode === null) child.kill();
+   for (const socket of recognition.clients) socket.terminate();
+   recognition.close();
+   server.closeAllConnections();server.close();
+ }
 })().catch(e=>{console.error(e);process.exitCode=1;});
