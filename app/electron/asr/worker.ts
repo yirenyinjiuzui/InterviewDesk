@@ -244,7 +244,10 @@ function ensureStream(ch: Channel, frameStartTs: number): void {
           ring[ch] = unsent.map(pcm => ({ pcm, ms: pcm.length / 16 }));
           trimRing(ch, RETRY_AUDIO_MS);
         }
-        if (!shuttingDown && retryPending[ch]) post({ type: 'error', message: `streaming ASR (${ch}): ${message}${failures[ch] >= 3 ? '; automatic retries paused; stop and start capture to retry' : '; retry waits for incoming audio'}`, fatal: false });
+        if (!shuttingDown && retryPending[ch]) post({
+          type: 'error', interruptedSpeaker: ch, sessionId: timeline.sessionId, fatal: false,
+          message: `streaming ASR (${ch}): ${message}${failures[ch] >= 3 ? '; automatic retries paused; stop and start capture to retry' : '; retry waits for incoming audio'}`,
+        });
       },
     },
     { language, channel: ch, recoveredAudio },

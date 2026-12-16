@@ -95,6 +95,8 @@ export interface WorkerError {
   type: 'error';
   message: string;
   fatal: boolean;
+  interruptedSpeaker?: 'them' | 'me';
+  sessionId?: string;
 }
 
 export type WorkerOutMessage =
