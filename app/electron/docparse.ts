@@ -28,9 +28,11 @@ export async function extractDocText(filePath: string): Promise<string> {
     return normalizeDocText(r.value ?? '');
   }
   if (ext === '.pdf') {
+    // Report a missing or unreadable selection before loading the native parser.
+    const data = new Uint8Array(readFileSync(filePath));
     const mod: any = await import('pdf-parse');
     const PDFParse = mod.PDFParse ?? mod.default?.PDFParse;
-    const parser = new PDFParse({ data: new Uint8Array(readFileSync(filePath)) });
+    const parser = new PDFParse({ data });
     try {
       const r = await parser.getText({ pageJoiner: '' });
       return normalizeDocText(r.text ?? '');
