@@ -1116,7 +1116,13 @@ export function App() {
         onSave={async (value) => { const saved = await window.mc.saveLibrary(value); libraryRef.current = saved; setLibrary(saved); }}
         onApply={async (value, personalInfo) => { flushSync(() => patchSession(currentId, (session) => ({ ...session, resumeName: value.resumeName, resumeText: value.resumeText,
           jdName: value.jdName, jdText: value.jdText, personalInfo,
-          materialSources: { ...session.materialSources, resume: { sessionName: '默认面试资料', copiedAt: Date.now() }, jd: value.jdText ? { sessionName: value.jdSource || '本场岗位 JD', copiedAt: Date.now() } : undefined, personalInfo: session.materialSources?.personalInfo ? { ...session.materialSources.personalInfo, edited: true } : undefined } })));
+          materialSources: { ...session.materialSources, resume: !value.resumeText.trim() ? undefined :
+            value.resumeName === (session.resumeName ?? '') &&
+            value.resumeText === (session.resumeText ?? '') &&
+            value.resumeSource === (session.materialSources?.resume?.sessionName ?? '')
+              ? session.materialSources?.resume
+              : { sessionName: value.resumeSource || '默认面试资料', copiedAt: Date.now() },
+            jd: value.jdText ? { sessionName: value.jdSource || '本场岗位 JD', copiedAt: Date.now() } : undefined, personalInfo: session.materialSources?.personalInfo ? { ...session.materialSources.personalInfo, edited: true } : undefined } })));
           await window.mc.saveSessions({ sessions: sessionsRef.current, currentId: currentIdRef.current });
           window.mc.prewarm({ resume: value.resumeText, jd: value.jdText, personalInfo, immediate: true }); }}
         />}
