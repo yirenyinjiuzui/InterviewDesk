@@ -1,5 +1,16 @@
 import { measuredMs } from './latency';
 import type { LlmEvent, StoredSession, StoredTurn } from './protocol';
+import { sessionWorkspace } from './workspaces';
+
+const MAX_INTERVIEW_TURNS = 200;
+
+export function appendSessionTurn(session: StoredSession, turn: StoredTurn): StoredSession {
+  const turns = [...session.turns, turn];
+  // Written answers are kept as offline history; a per-card cap can split a batch.
+  // Use the target session, not the active tab or vision turn kind (shared by both).
+  const kept = sessionWorkspace(session) === 'written' ? turns : turns.slice(-MAX_INTERVIEW_TURNS);
+  return { ...session, turns: kept };
+}
 
 export function updateAnswers(sessions: StoredSession[], event: LlmEvent, now = Date.now()): StoredSession[] {
   return sessions.map((session) => ({
