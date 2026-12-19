@@ -207,3 +207,66 @@ it('exposes dates for two identically named review buttons without exposing note
     vi.unstubAllGlobals();
   }
 });
+
+it('finds sessions using only transcript originals, then opens the chosen transcript at that keyword', async () => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const originalShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.open = true; } });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const keyword = 'violet sample';
+  const sessions = [
+    session('a', 'Same interview', Date.parse('2026-12-09T15:59Z'), 'A Ｖｉｏｌｅｔ sample RESULT'),
+    session('b', 'Same interview', Date.parse('2026-12-09T16:00Z'), 'B violet sample RESULT'),
+    { ...session('notes', keyword, 2, 'UNRELATED ORIGINAL'), reviewNote: keyword,
+      segments: [{ text: 'UNRELATED ORIGINAL', translation: keyword, id: 1, startTs: 0, endTs: 1 }] },
+    { ...session('written', 'Written', 3, keyword), workspace: 'written' as const },
+  ];
+  const snapshot = structuredClone(sessions);
+  const fetchSpy = vi.fn();
+  vi.stubGlobal('fetch', fetchSpy);
+  const click = async (name: string, within: ParentNode = container) => act(async () =>
+    [...within.querySelectorAll('button')].find(b => b.textContent === name)!.click());
+  const fill = async (selector: string, value: string) => act(async () => {
+    const input = container.querySelector<HTMLInputElement>(selector)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    await act(async () => root.render(<I18nProvider lang="en"><ReviewHistory sessions={sessions} recording={false}/></I18nProvider>));
+    await click('Review: find history');
+    const scope = container.querySelector('select')!;
+    expect([...scope.options].map(o => o.textContent)).toContain('Transcript originals');
+    await act(async () => { scope.value = 'transcript'; scope.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(container.textContent).toContain('Enter a keyword');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    await fill('input[type="search"]', '　ＶＩＯＬＥＴ sample  ');
+    expect(container.querySelectorAll('li')).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/RESULT|UNRELATED|Written|PRIVATE/);
+    await fill('input[type="date"]', '2026-12-10');
+    expect(container.querySelectorAll('li')).toHaveLength(1);
+    await click('Same interview');
+    await click('Review: search transcript');
+    const transcript = container.querySelectorAll('dialog')[1]!;
+    expect(transcript.querySelector('mark')?.textContent).toBe(keyword);
+    expect(transcript.textContent).toContain('B violet sample RESULT');
+    expect(transcript.textContent).not.toMatch(/A Ｖｉｏｌｅｔ|PRIVATE|UNRELATED/);
+    await click('Close', transcript);
+    expect(container.querySelectorAll('dialog')).toHaveLength(1);
+    expect(container.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('　ＶＩＯＬＥＴ sample  ');
+    await fill('input[type="search"]', 'no matching text');
+    expect(container.textContent).toContain('0 matches');
+    expect(container.querySelectorAll('[aria-label="Selected session"]')).toHaveLength(0);
+    await click('Clear filters');
+    expect(scope.value).toBe('name');
+    expect(sessions).toEqual(snapshot);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount()); container.remove();
+    if (originalShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShow);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals();
+  }
+});
