@@ -1,4 +1,4 @@
-import { answerHistory, clearSessionAnswers, restoreReadingTurn, setQuestionTranslation, stopAnswers, updateAnswers } from '../shared/answerState';
+import { appendSessionTurn, answerHistory, clearSessionAnswers, restoreReadingTurn, setQuestionTranslation, stopAnswers, updateAnswers } from '../shared/answerState';
 import { measuredMs, transcriptLatency } from '../shared/latency';
 import { enabledVisionSlots } from '../shared/visionSlots';
 import { withDefaultResume } from '../shared/interviewLibrary';
@@ -63,8 +63,6 @@ export interface HudStats {
   p95?: number;
   count: number;
 }
-
-const MAX_TURNS = 200;
 
 let seq = 0;
 const uid = (p: string) => `${p}-${++seq}-${Date.now()}`;
@@ -177,10 +175,7 @@ export function App() {
 
   const appendTurn = useCallback(
     (sessionId: string, turn: AnswerTurn) => {
-      patchSession(sessionId, (s) => {
-        const turns = [...s.turns, turn];
-        return { ...s, turns: turns.length > MAX_TURNS ? turns.slice(turns.length - MAX_TURNS) : turns };
-      });
+      patchSession(sessionId, (s) => appendSessionTurn(s, turn));
     },
     [patchSession],
   );
