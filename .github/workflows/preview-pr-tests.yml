@@ -1,9 +1,9 @@
-name: Preview PR tests
+name: PR tests
 run-name: 'PR #${{ github.event.pull_request.number }} · ${{ github.event.action }}'
 
 on:
   pull_request:
-    branches: [preview/meeting]
+    branches: [preview/meeting, main]
     types: [opened, synchronize, reopened]
 
 permissions:
