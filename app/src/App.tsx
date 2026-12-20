@@ -1117,7 +1117,13 @@ export function App() {
             value.resumeSource === (session.materialSources?.resume?.sessionName ?? '')
               ? session.materialSources?.resume
               : { sessionName: value.resumeSource || '默认面试资料', copiedAt: Date.now() },
-            jd: value.jdText ? { sessionName: value.jdSource || '本场岗位 JD', copiedAt: Date.now() } : undefined, personalInfo: session.materialSources?.personalInfo ? { ...session.materialSources.personalInfo, edited: true } : undefined } })));
+            jd: !value.jdText ? undefined :
+              value.jdName === (session.jdName ?? '') &&
+              value.jdText === (session.jdText ?? '') &&
+              value.jdSource === (session.materialSources?.jd?.sessionName ?? '')
+                ? session.materialSources?.jd
+                : { sessionName: value.jdSource || '本场岗位 JD', copiedAt: Date.now() },
+            personalInfo: session.materialSources?.personalInfo ? { ...session.materialSources.personalInfo, edited: true } : undefined } })));
           await window.mc.saveSessions({ sessions: sessionsRef.current, currentId: currentIdRef.current });
           window.mc.prewarm({ resume: value.resumeText, jd: value.jdText, personalInfo, immediate: true }); }}
         />}
