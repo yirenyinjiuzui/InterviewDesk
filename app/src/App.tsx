@@ -126,7 +126,7 @@ export function App() {
   const currentIdRef = useRef<string>('');
   const answerLangRef = useRef<AnswerLang>('chinese');
   const loaded = useRef(false);
-  const reviewNoteSaving = useRef(false);
+  const explicitSessionSaveInProgress = useRef(false);
   const pendingSessionSave = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Drafts are process-local, keyed by session, and never enter the saved history.
   const [reviewDrafts, setReviewDrafts] = useState(new Map<string, ReviewNoteDraft>());
@@ -541,9 +541,9 @@ export function App() {
 
   // ---- persist sessions (debounced) ----
   useEffect(() => {
-    // Explicit review-note saves own the current snapshot until the IPC result.
-    // Avoid a second debounced save of an unconfirmed note.
-    if (!loaded.current || reviewNoteSaving.current) return;
+    // Explicit note and material saves own the current snapshot until the IPC
+    // result, so a rejected edit cannot leak into a debounced save.
+    if (!loaded.current || explicitSessionSaveInProgress.current) return;
     const restored = restoredSnapshot.current;
     if (restored?.sessions === sessions && restored.currentId === currentId) return;
     const t = setTimeout(() => {
@@ -1052,14 +1052,14 @@ export function App() {
             return next;
           })}
           onSave={async (note) => {
-            if (reviewNoteSaving.current) throw new Error('Review note save in progress');
+            if (explicitSessionSaveInProgress.current) throw new Error('Review note save in progress');
             const id = current.id;
             const before = sessionsRef.current;
             const selected = currentIdRef.current;
             const hadPending = pendingSessionSave.current !== null;
             if (pendingSessionSave.current !== null) clearTimeout(pendingSessionSave.current);
             pendingSessionSave.current = null;
-            reviewNoteSaving.current = true;
+            explicitSessionSaveInProgress.current = true;
             try {
               // The editor keeps its own draft. Do not mutate React history until
               // the atomic disk write has actually succeeded.
@@ -1068,7 +1068,7 @@ export function App() {
               const concurrent = sessionsRef.current !== before || currentIdRef.current !== selected;
               flushSync(() => patchSession(id, session => ({ ...session, reviewNote: note })));
               restoredSnapshot.current = null;
-              reviewNoteSaving.current = false;
+              explicitSessionSaveInProgress.current = false;
               setReviewDrafts(list => {
                 if (list.get(id)?.text !== note) return list;
                 const next = new Map(list); next.delete(id); return next;
@@ -1078,7 +1078,7 @@ export function App() {
               // A failed note-only edit changes no history or saved bytes. Resume
               // auto-persistence only for a real pre-existing/concurrent edit.
               const unchanged = sessionsRef.current === before && currentIdRef.current === selected;
-              reviewNoteSaving.current = false;
+              explicitSessionSaveInProgress.current = false;
               setReviewDrafts(list => {
                 if (list.get(id)?.text !== note) return list;
                 const next = new Map(list); next.set(id, { text: note, failed: true }); return next;
@@ -1109,23 +1109,47 @@ export function App() {
         sessions={sessions.filter((session) => sessionWorkspace(session) === 'interview')}
         onClose={() => setShowLibrary(false)}
         onSave={async (value) => { const saved = await window.mc.saveLibrary(value); libraryRef.current = saved; setLibrary(saved); }}
-        onApply={async (value, personalInfo) => { flushSync(() => patchSession(currentId, (session) => ({ ...session, resumeName: value.resumeName, resumeText: value.resumeText,
-          jdName: value.jdName, jdText: value.jdText, personalInfo,
-          materialSources: { ...session.materialSources, resume: !value.resumeText.trim() ? undefined :
-            value.resumeName === (session.resumeName ?? '') &&
-            value.resumeText === (session.resumeText ?? '') &&
-            value.resumeSource === (session.materialSources?.resume?.sessionName ?? '')
-              ? session.materialSources?.resume
-              : { sessionName: value.resumeSource || '默认面试资料', copiedAt: Date.now() },
-            jd: !value.jdText ? undefined :
-              value.jdName === (session.jdName ?? '') &&
-              value.jdText === (session.jdText ?? '') &&
-              value.jdSource === (session.materialSources?.jd?.sessionName ?? '')
-                ? session.materialSources?.jd
-                : { sessionName: value.jdSource || '本场岗位 JD', copiedAt: Date.now() },
-            personalInfo: session.materialSources?.personalInfo ? { ...session.materialSources.personalInfo, edited: true } : undefined } })));
-          await window.mc.saveSessions({ sessions: sessionsRef.current, currentId: currentIdRef.current });
-          window.mc.prewarm({ resume: value.resumeText, jd: value.jdText, personalInfo, immediate: true }); }}
+        onApply={async (value, personalInfo) => {
+          if (explicitSessionSaveInProgress.current) throw new Error(t.uiLang === 'zh' ? '正在保存会话，请稍后重试。' : 'A session save is in progress. Please try again.');
+          const id = currentId;
+          const copiedAt = Date.now();
+          const apply = (session: StoredSession): StoredSession => ({ ...session, resumeName: value.resumeName, resumeText: value.resumeText,
+            jdName: value.jdName, jdText: value.jdText, personalInfo,
+            materialSources: { ...session.materialSources, resume: !value.resumeText.trim() ? undefined :
+              value.resumeName === (session.resumeName ?? '') &&
+              value.resumeText === (session.resumeText ?? '') &&
+              value.resumeSource === (session.materialSources?.resume?.sessionName ?? '')
+                ? session.materialSources?.resume
+                : { sessionName: value.resumeSource || '默认面试资料', copiedAt },
+              jd: !value.jdText ? undefined :
+                value.jdName === (session.jdName ?? '') &&
+                value.jdText === (session.jdText ?? '') &&
+                value.jdSource === (session.materialSources?.jd?.sessionName ?? '')
+                  ? session.materialSources?.jd
+                  : { sessionName: value.jdSource || '本场岗位 JD', copiedAt },
+              personalInfo: session.materialSources?.personalInfo ? { ...session.materialSources.personalInfo, edited: true } : undefined } });
+          const before = sessionsRef.current;
+          const selected = currentIdRef.current;
+          const hadPending = pendingSessionSave.current !== null;
+          if (pendingSessionSave.current !== null) clearTimeout(pendingSessionSave.current);
+          pendingSessionSave.current = null;
+          explicitSessionSaveInProgress.current = true;
+          try {
+            // Keep the draft in the dialog until the archive write succeeds.
+            // Publishing it first would queue an implicit retry after a failure.
+            await window.mc.saveSessions({ sessions: before.map(session =>
+              session.id === id ? apply(session) : session), currentId: selected });
+            const concurrent = sessionsRef.current !== before || currentIdRef.current !== selected;
+            flushSync(() => patchSession(id, apply));
+            explicitSessionSaveInProgress.current = false;
+            if (concurrent) setSessions(list => [...list]);
+          } catch (error) {
+            explicitSessionSaveInProgress.current = false;
+            if (hadPending || sessionsRef.current !== before || currentIdRef.current !== selected) setSessions(list => [...list]);
+            throw error;
+          }
+          if (currentIdRef.current === id) window.mc.prewarm({ resume: value.resumeText, jd: value.jdText, personalInfo, immediate: true });
+        }}
         />}
 
       {showHealth && settings && health && (
