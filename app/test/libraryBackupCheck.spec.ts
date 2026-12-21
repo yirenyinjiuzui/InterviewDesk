@@ -14,6 +14,7 @@ const makeAnswer = (role: string) => ({ english: `Synthetic answer for ${role}`,
   materialKey: bankMaterialKey('secret-fictional-cv', role) });
 const alpha = makeAnswer('Alpha');
 const beta = makeAnswer('Beta');
+const gamma = makeAnswer('Gamma');
 
 it.each([
   ['complete', true, /题目 1；当前答案记录 1；历史答案记录 1/],
@@ -24,6 +25,11 @@ it.each([
   ['zero-bytes', false, /不是可读取/],
   ['unrelated', false, /不是当前版本/],
   ['older-layout', false, /不是当前版本/],
+  ['history-reordered', false, /列顺序或数量/],
+  ['history-extra-column', false, /列顺序或数量/],
+  ['profile-no-key', false, /主键/],
+  ['history-no-key', false, /主键/],
+  ['questions-no-key', false, /主键/],
   ['missing', false, /无法读取/],
   ['active-sidecar', false, /检测到日志/],
   ['wal-header', false, /使用 WAL/],
@@ -57,6 +63,30 @@ it.each([
           } else db.exec('PRAGMA journal_mode=WAL');
           db.close();
         }
+        if (['history-reordered','history-extra-column','profile-no-key','history-no-key','questions-no-key'].includes(scenario)) {
+          const db = new DatabaseSync(file);
+          try {
+            switch (scenario) {
+              case 'history-reordered':
+                db.exec(`CREATE TABLE reordered (material_key TEXT NOT NULL, question TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL,
+                         PRIMARY KEY(question, material_key));
+                         INSERT INTO reordered SELECT material_key, question, english, chinese FROM answer_history;
+                         DROP TABLE answer_history; ALTER TABLE reordered RENAME TO answer_history`);
+                break;
+              case 'history-extra-column': db.exec('ALTER TABLE answer_history ADD COLUMN revision INTEGER'); break;
+              case 'profile-no-key':
+                db.exec('CREATE TABLE tmp AS SELECT * FROM profile; DROP TABLE profile; ALTER TABLE tmp RENAME TO profile');
+                break;
+              case 'history-no-key':
+                db.exec('CREATE TABLE tmp AS SELECT * FROM answer_history; DROP TABLE answer_history; ALTER TABLE tmp RENAME TO answer_history');
+                break;
+              case 'questions-no-key':
+                db.exec('CREATE TABLE tmp AS SELECT * FROM questions; DROP TABLE questions; ALTER TABLE tmp RENAME TO questions');
+                break;
+            }
+            expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check', 'ok');
+          } finally { db.close(); }
+        }
         if (scenario === 'truncated') writeFileSync(file, readFileSync(file).subarray(0, 4096));
         if (scenario === 'zero-bytes') writeFileSync(file, '');
         if (scenario === 'active-sidecar') writeFileSync(file + '-journal', 'synthetic separate journal');
@@ -83,7 +113,17 @@ it.each([
         for (const answer of [alpha, beta]) {
           expect(answerForMaterial(reopened.get(), question, answer.materialKey)).toEqual(answer);
         }
+        const {resumeName, resumeText, resumeSource} = reopened.get();
+        // Exercise positional answer archival and the resume-only ON CONFLICT
+        // in a separate trial, never while the checker runs against its input.
+        reopened.save({resumeName, resumeText, resumeSource, questions:[question], answers:{[question]:gamma}});
       } finally { reopened.close(); }
+      const afterSave=new InterviewLibraryStore(trial);
+      try {
+        for (const answer of [alpha, beta, gamma]) {
+          expect(answerForMaterial(afterSave.get(), question, answer.materialKey)).toEqual(answer);
+        }
+      } finally { afterSave.close(); }
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

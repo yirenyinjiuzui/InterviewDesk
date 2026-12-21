@@ -10,6 +10,34 @@ const columns = {
   questions: ['position', 'text', 'english', 'chinese', 'material_key'],
   answer_history: ['question', 'material_key', 'english', 'chinese'],
 };
+const primaryKeys = { profile: ['id'], questions: ['position'], answer_history: ['question', 'material_key'] };
+
+function checkLayout(db) {
+  const tables = new Set(db.prepare("SELECT name FROM pragma_table_list WHERE schema='main' AND type='table'")
+    .all().map(row => row.name));
+  for (const [table, required] of Object.entries(columns)) {
+    if (!tables.has(table)) throw new BackupCheckError('不是当前版本支持的题库结构；未修改或迁移副本。');
+    // xinfo includes hidden/generated columns that table_info can omit.
+    const found = db.prepare(`PRAGMA table_xinfo(${table})`).all().sort((a, b) => a.cid - b.cid);
+    if (table === 'answer_history' &&
+        (found.length !== required.length || found.some((col, i) => col.name !== required[i] || col.hidden !== 0))) {
+      // InterviewLibraryStore archives answers with INSERT ... SELECT, by position.
+      throw new BackupCheckError('历史答案表的列顺序或数量与当前版本不符；未修改副本。');
+    }
+    const keys = primaryKeys[table];
+    const primary = found.filter(col => col.pk > 0).sort((a, b) => a.pk - b.pk);
+    if (primary.length !== keys.length || primary.some((col, i) =>
+      col.name !== keys[i] || col.hidden !== 0 || col.type.toUpperCase() !== (table === 'answer_history' ? 'TEXT' : 'INTEGER'))) {
+      // Profile upsert and answer archival both depend on the actual keys,
+      // not on whether the current rows merely happen to be unique.
+      throw new BackupCheckError('题库表缺少当前版本要求的主键或主键定义不符；未修改副本。');
+    }
+    const visible = new Set(found.filter(col => col.hidden === 0).map(col => col.name));
+    if (found.length !== required.length || !required.every(name => visible.has(name))) {
+      throw new BackupCheckError('不是当前版本支持的题库结构；未修改或迁移副本。');
+    }
+  }
+}
 
 function requireStandalone(file) {
   if (['-wal', '-shm', '-journal'].some(suffix => existsSync(file + suffix))) {
@@ -45,15 +73,7 @@ function check(file) {
       db.exec('PRAGMA trusted_schema=OFF');
       const integrity = db.prepare('PRAGMA quick_check(1)').get();
       if (integrity?.quick_check !== 'ok') throw new BackupCheckError('SQLite 结构检查未通过。');
-      const tables = new Set(db.prepare("SELECT name FROM pragma_table_list WHERE schema='main' AND type='table'")
-        .all().map(row => row.name));
-      for (const [table, required] of Object.entries(columns)) {
-        // Table names here come only from the fixed schema above.
-        const found = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name));
-        if (!tables.has(table) || !required.every(name => found.has(name))) {
-          throw new BackupCheckError('不是当前版本支持的题库结构；未修改或迁移副本。');
-        }
-      }
+      checkLayout(db);
       const profile = db.prepare('SELECT COUNT(*) AS total, COUNT(CASE WHEN id=1 THEN 1 END) AS initialized FROM profile').get();
       if (profile.total !== 1 || profile.initialized !== 1) {
         throw new BackupCheckError('没有唯一的初始化资料记录；不是有效的空题库。');
