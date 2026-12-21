@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -81,6 +81,96 @@ it('preserves the existing JD copy provenance when importing a resume from two s
     expect(read().sessions.filter(row => row.id !== 'target')).toEqual([other,source]);
   } finally {
     await act(async () => root.unmount());
+    container.remove();
+    if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+// One-shot persistence failure: a later background save can succeed, so the
+// archive must not have seen a draft the failed explicit save never committed.
+it.each([false, true])('does not auto-persist rejected materials (session rename pending: %s)', async (pendingRename) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mc-material-failure-'));
+  const file = join(dir, 'sessions.json');
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  const target = { id: 'target', name: '虚构同名面试', createdAt: 2, turns: [], segments: [],
+    jdName: 'old.txt', jdText: 'Fictional original', materialSources: { jd: { sessionName: 'Fictional source', copiedAt: 1 } } };
+  const other = { ...target, id: 'other', createdAt: 1, jdText: 'Fictional different session' };
+  store.save({ sessions: [target, other], currentId: target.id });
+  const original = readFileSync(file);
+  const library = { resumeName: '', resumeText: '', resumeSource: '', questions: [] };
+  const subscribe = () => () => undefined;
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data)).mockRejectedValueOnce(new Error('Fictional session save failure'));
+  const saveLibrary = vi.fn(async () => library);
+  const prewarm = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('React', React);
+  const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => library, saveLibrary, saveSessions,
+    onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe, onShotHotkey: subscribe,
+    onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm,
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const click = async (label: RegExp) => {
+    const button = [...container.querySelectorAll('button')].find(el => label.test(el.textContent ?? ''));
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+  };
+  try {
+    await act(async () => root.render(<App />));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    if (pendingRename) {
+      const menu = container.querySelector<HTMLDetailsElement>('.pane-answer .session-more')!;
+      await act(async () => { menu.open = true; });
+      await click(/^重命名会话$|^Rename session$/);
+      const rename = container.querySelector<HTMLInputElement>('.session-bar input.session-select')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(rename, 'Fictional renamed session');
+        rename.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { rename.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+      expect(container.querySelector('.session-bar option[value="target"]')?.textContent).toBe('Fictional renamed session');
+    }
+    await click(/^面试资料$|^Materials$/);
+    const field = container.querySelector<HTMLTextAreaElement>('textarea[data-library="jd"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Fictional uncommitted revision');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    prewarm.mockClear();
+    await click(/保存并用于本场|Save and use for this session/i);
+    expect(container.textContent).toContain('Fictional session save failure');
+    expect(field.value).toBe('Fictional uncommitted revision');
+    expect(readFileSync(file)).toEqual(original);
+    expect(saveLibrary).not.toHaveBeenCalled();
+    expect(prewarm).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    const unchangedMaterial = new SessionStore(file).load().sessions.find(s => s.id === 'target')!;
+    expect(unchangedMaterial.jdText).toBe(target.jdText);
+    expect(unchangedMaterial.materialSources).toEqual(target.materialSources);
+    expect(unchangedMaterial.name).toBe(pendingRename ? 'Fictional renamed session' : target.name);
+    if (!pendingRename) expect(readFileSync(file)).toEqual(original);
+    expect(saveSessions).toHaveBeenCalledTimes(pendingRename ? 2 : 1);
+    await click(/保存并用于本场|Save and use for this session/i);
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    const saved = new SessionStore(file).load();
+    expect(saved.currentId).toBe(target.id);
+    expect(saved.sessions.find(s => s.id === 'target')?.jdText).toBe('Fictional uncommitted revision');
+    expect(saved.sessions.find(s => s.id === 'other')).toEqual(other);
+    expect(saveLibrary).toHaveBeenCalledTimes(1);
+    expect(prewarm).toHaveBeenCalledTimes(1);
+    expect(saveSessions).toHaveBeenCalledTimes(pendingRename ? 3 : 2);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
     container.remove();
     if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal);
     else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
