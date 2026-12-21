@@ -3,8 +3,8 @@
  * file (never DOM storage). Each session = one meeting/interview with its own
  * turns and knowledge base.
  */
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'fs';
-import { dirname } from 'path';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
+import { dirname, join } from 'path';
 import { createHash } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import type { SessionsFile, SessionsLoadResult } from '../shared/protocol';
@@ -157,13 +157,21 @@ export class SessionStore {
     if (!this.canSave) throw new Error('会话历史尚未恢复，已暂停保存。 / Restore session history before saving.');
     if (!validSessionList(data.sessions)) throw new Error('会话历史记录无效，已拒绝保存。 / Invalid session history; save refused.');
     this.checkUnchanged();
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.tmp`;
+    const directory = dirname(this.filePath);
+    mkdirSync(directory, { recursive: true });
     const bytes = Buffer.from(JSON.stringify(data), 'utf8');
-    writeFileSync(tmp, bytes);
-    this.checkUnchanged();
-    renameSync(tmp, this.filePath);
-    this.lastRead = bytes;
+    // Stage on the same volume, without touching an older save's temporary path.
+    const staged = mkdtempSync(join(directory, '.session-save-'));
+    const tmp = join(staged, 'history.json');
+    try {
+      writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600 });
+      this.checkUnchanged();
+      renameSync(tmp, this.filePath);
+      this.lastRead = bytes;
+    } finally {
+      // Do not mask the original I/O error or report a committed rename as failed.
+      try { rmSync(staged, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+    }
   }
 
   private checkUnchanged(): void {
