@@ -36,6 +36,16 @@ function checkLayout(db) {
     if (found.length !== required.length || !required.every(name => visible.has(name))) {
       throw new BackupCheckError('不是当前版本支持的题库结构；未修改或迁移副本。');
     }
+    if (table === 'answer_history' && db.prepare('PRAGMA index_list(answer_history)').all().some(index =>
+      index.unique === 1 && index.origin !== 'pk')) {
+      // INSERT OR REPLACE can remove a different material version if another unique constraint matches.
+      throw new BackupCheckError('历史答案表含额外唯一约束，可能覆盖其他资料版本；未修改副本。');
+    }
+    if (table === 'profile' && ['jd_name', 'jd_text', 'jd_source'].some(name =>
+      found.find(col => col.name === name)?.dflt_value !== "''")) {
+      // The resume-only upsert omits these NOT NULL columns, even on conflict.
+      throw new BackupCheckError('题库资料表缺少当前版本要求的 JD 空字符串默认值；未修改副本。');
+    }
   }
 }
 

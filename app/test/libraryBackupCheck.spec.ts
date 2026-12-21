@@ -30,6 +30,12 @@ it.each([
   ['profile-no-key', false, /主键/],
   ['history-no-key', false, /主键/],
   ['questions-no-key', false, /主键/],
+  ['history-unique-index', false, /额外唯一约束/],
+  ['history-unique-inline', false, /额外唯一约束/],
+  ['profile-no-jd_name-default', false, /JD 空字符串默认值/],
+  ['profile-no-jd_text-default', false, /JD 空字符串默认值/],
+  ['profile-no-jd_source-default', false, /JD 空字符串默认值/],
+  ['history-plain-index', true, /题目 1；当前答案记录 1；历史答案记录 1/],
   ['missing', false, /无法读取/],
   ['active-sidecar', false, /检测到日志/],
   ['wal-header', false, /使用 WAL/],
@@ -63,7 +69,9 @@ it.each([
           } else db.exec('PRAGMA journal_mode=WAL');
           db.close();
         }
-        if (['history-reordered','history-extra-column','profile-no-key','history-no-key','questions-no-key'].includes(scenario)) {
+        if (['history-reordered','history-extra-column','profile-no-key','history-no-key','questions-no-key',
+          'history-unique-index','history-unique-inline','history-plain-index',
+          'profile-no-jd_name-default','profile-no-jd_text-default','profile-no-jd_source-default'].includes(scenario)) {
           const db = new DatabaseSync(file);
           try {
             switch (scenario) {
@@ -73,6 +81,30 @@ it.each([
                          INSERT INTO reordered SELECT material_key, question, english, chinese FROM answer_history;
                          DROP TABLE answer_history; ALTER TABLE reordered RENAME TO answer_history`);
                 break;
+              case 'history-unique-index':
+                db.exec('CREATE UNIQUE INDEX only_one ON answer_history(question)');
+                break;
+              case 'history-plain-index':
+                db.exec('CREATE INDEX by_question ON answer_history(question)');
+                break;
+              case 'history-unique-inline':
+                db.exec(`CREATE TABLE tmp (question TEXT NOT NULL, material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL,
+                         PRIMARY KEY(question, material_key), UNIQUE(question));
+                         INSERT INTO tmp SELECT * FROM answer_history;
+                         DROP TABLE answer_history; ALTER TABLE tmp RENAME TO answer_history`);
+                break;
+              case 'profile-no-jd_name-default':
+              case 'profile-no-jd_text-default':
+              case 'profile-no-jd_source-default': {
+                const column = scenario.slice('profile-no-'.length, -'-default'.length);
+                const schema = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'profile'").get()?.sql;
+                const definition = `${column} TEXT NOT NULL DEFAULT ''`;
+                expect(schema).toEqual(expect.stringContaining(definition));
+                db.exec(String(schema).replace('CREATE TABLE profile', 'CREATE TABLE tmp')
+                  .replace(definition, `${column} TEXT NOT NULL`));
+                db.exec('INSERT INTO tmp SELECT * FROM profile; DROP TABLE profile; ALTER TABLE tmp RENAME TO profile');
+                break;
+              }
               case 'history-extra-column': db.exec('ALTER TABLE answer_history ADD COLUMN revision INTEGER'); break;
               case 'profile-no-key':
                 db.exec('CREATE TABLE tmp AS SELECT * FROM profile; DROP TABLE profile; ALTER TABLE tmp RENAME TO profile');
@@ -105,7 +137,7 @@ it.each([
     expect(readdirSync(scratch)).toEqual([]);
     for (const [name, bytes] of original) expect(readFileSync(join(dir, name)).equals(bytes)).toBe(true);
     if (scenario === 'missing') expect(existsSync(file)).toBe(false);
-    if (scenario === 'complete') {
+    if (scenario === 'complete' || scenario === 'history-plain-index') {
       const trial = join(dir, 'restore-trial.sqlite');
       copyFileSync(file, trial);
       const reopened = new InterviewLibraryStore(trial);
