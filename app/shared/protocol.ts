@@ -486,6 +486,7 @@ export interface StoredTurn {
   text: string;
   status: 'streaming' | 'done' | 'error' | 'cancelled';
   error?: string;
+  incomplete?: true;
   modelName?: string;
   bankQuestion?: string;
   visionSlot?: VisionSlot;
@@ -606,7 +607,7 @@ export type LlmEvent =
   | { requestId: string; kind: 'model'; modelName: string; bankQuestion?: string; visionSlot?: VisionSlot }
   | { requestId: string; kind: 'delta'; text: string }
   | { requestId: string; kind: 'done'; text: string; bankQuestion?: string }
-  | { requestId: string; kind: 'error'; message: string }
+  | { requestId: string; kind: 'error'; message: string; partialText?: string; incomplete?: true }
   | { requestId: string; kind: 'cancelled'; message?: string };
 
 // ---------- System tray (main -> renderer) ----------

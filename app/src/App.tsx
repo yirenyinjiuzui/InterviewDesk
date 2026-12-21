@@ -255,7 +255,7 @@ export function App() {
 
   const remainingModels = useRef(new Map<string, () => void>());
   const askLlm = useCallback(
-    (mode: 'segment' | 'continuous' | 'free' | 'translate', text?: string, source?: TranscriptSegment) => {
+    (mode: 'segment' | 'continuous' | 'free' | 'translate', text?: string, source?: TranscriptSegment, retryTurn?: AnswerTurn) => {
       const sid = currentIdRef.current;
       if (!sid) return;
       const triggeredAt = Date.now();
@@ -276,14 +276,16 @@ export function App() {
         question: mode === 'free' ? undefined : question,
         freeQuestion: mode === 'free' ? text : undefined,
         recentTranscript: actualTranscript(segs),
-        answerLang: answerLangRef.current,
+        answerLang: retryTurn?.answerLang ?? answerLangRef.current,
         history: mode === 'translate' ? undefined : buildHistory(),
         ...material,
       };
       const config = settingsRef.current;
-      const targets = config?.llm.answerWithVision && mode !== 'translate'
+      const allTargets = config?.llm.answerWithVision && mode !== 'translate'
         ? enabledVisionSlots(config.vision, 'interview')
         : [{ id: undefined, config: undefined }];
+      const sameTarget = retryTurn?.visionSlot && allTargets.find((target) => target.id === retryTurn.visionSlot);
+      const targets = sameTarget ? [sameTarget] : allTargets;
       if (mode === 'continuous' || mode === 'segment') {
         recordTrace(sid, { kind: 'trigger', at: triggeredAt, source: mode === 'continuous' ? 'auto' : 'manual',
           batchId: requestId, speechStartTs: source?.startTs, speechEndTs: source?.endTs });
@@ -291,7 +293,7 @@ export function App() {
       const requests = targets.map((target, i) => ({ target, id: i === 0 ? requestId : uid('req'), history: mode === 'translate' ? undefined : buildHistory(target.id) }));
       const start = ({ target, id, history }: typeof requests[number], bankChecked = false) => {
         appendTurn(sid, { id, kind: mode, label, text: '', status: 'streaming', requestStartedAt: Date.now(),
-          modelName: target.config?.model, visionSlot: target.id, batchId: requestId, answerLang: answerLangRef.current });
+          modelName: target.config?.model, visionSlot: target.id, batchId: requestId, answerLang: payload.answerLang });
         window.mc.llmAsk({ ...payload, requestId: id, visionSlot: target.id, history, bankChecked });
       };
       if ((mode === 'segment' || mode === 'continuous') && requests.length > 1) {
@@ -517,7 +519,7 @@ export function App() {
         const t = s?.turns.find((x) => x.id === ev.requestId);
         // Summarize one selected answer per question, keeping memo API usage unchanged.
         const memoSource = !t?.visionSlot || (settingsRef.current && enabledVisionSlots(settingsRef.current.vision, 'interview')[0]?.id === t.visionSlot);
-        if (s && t && !ev.bankQuestion && !t.bankQuestion && memoSource && t.status !== 'cancelled' && !t.rewriteOf && (t.kind === 'segment' || t.kind === 'continuous' || t.kind === 'free')) {
+        if (s && t && !ev.bankQuestion && !t.bankQuestion && memoSource && t.status === 'streaming' && !t.rewriteOf && (t.kind === 'segment' || t.kind === 'continuous' || t.kind === 'free')) {
           enqueueMemoUpdate(s.id, t.label, ev.text || t.text);
         }
       }
@@ -1242,6 +1244,14 @@ export function App() {
           onShowChineseQuestion={showQuestionGloss}
           onTranslateQuestion={(turn) => translateQuestion(currentId, turn.batchId ?? turn.id, turn.label)}
           onRewrite={rewriteAnswer}
+          onRetryTurn={(turn) => {
+            if (turn.status !== 'error' || !turn.incomplete || turn.kind === 'vision') return;
+            if (turn.rewriteOf && turn.rewriteStyle) {
+              const source = current?.turns.find((entry) => entry.id === turn.rewriteOf);
+              if (source) { rewriteAnswer(source, turn.rewriteStyle); return; }
+            }
+            askLlm(turn.kind === 'continuous' ? 'segment' : turn.kind, turn.label, undefined, turn);
+          }}
           onPinTurn={(turn) => patchSession(currentId, (session) => session.scripts?.some((script) => script.sourceTurnId === turn.id) ? session : ({ ...session,
             scripts: [...(session.scripts ?? []), { id: uid('script'), title: turn.label, text: turn.text, sourceTurnId: turn.id }] }))}
           onAddScript={(title, text) => patchSession(currentId, (session) => ({ ...session, scripts: [...(session.scripts ?? []), { id: uid('script'), title, text }] }))}

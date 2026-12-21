@@ -7,7 +7,7 @@
  */
 import { net, session, type Session } from 'electron';
 import { StringDecoder } from 'node:string_decoder';
-import { SseParser, extractDelta, toProxyRules, type ChatMessage } from './adapter';
+import { CompletionStream, IncompleteChatError, SseParser, extractDelta, toProxyRules, validateInterviewCompletion, type ChatMessage } from './adapter';
 
 /** Only final answer content is displayed. */
 function extractVisionText(jsonBody: string): string {
@@ -53,7 +53,7 @@ export async function visionChat(
   messages: ChatMessage[],
   signal?: AbortSignal,
   onDelta?: (text: string) => void,
-  options?: { maxTokens?: number; temperature?: number; onSend?: (sentAt: number) => void; retryWithoutStream?: boolean },
+  options?: { maxTokens?: number; temperature?: number; onSend?: (sentAt: number) => void; retryWithoutStream?: boolean; verifyInterviewCompletion?: boolean },
 ): Promise<string> {
   signal?.throwIfAborted();
   const url = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
@@ -69,6 +69,8 @@ export async function visionChat(
     const req = net.request({ method: 'POST', url, session: ses });
     req.setHeader('Content-Type', 'application/json');
     req.setHeader('Authorization', `Bearer ${config.apiKey}`);
+    let onRequestError = (error: unknown) => reject(options?.verifyInterviewCompletion && !signal?.aborted
+      ? new IncompleteChatError('network', '', error) : error);
     const onAbort = () => { req.abort(); reject(signal?.reason); };
     signal?.addEventListener('abort', onAbort, { once: true });
     req.on('response', (res) => {
@@ -77,26 +79,48 @@ export async function visionChat(
         /text\/event-stream/i.test(String(res.headers['content-type'] ?? ''));
       const parser = new SseParser();
       const decoder = new StringDecoder('utf8');
+      // Photo/written transport keeps its existing behavior. Interview text
+      // generation can opt into finish-reason-aware streaming verification.
+      const verified = streaming && options?.verifyInterviewCompletion
+        ? new CompletionStream((text) => { if (!signal?.aborted) onDelta!(text); }) : undefined;
+      let verifiedSettled = false;
+      const finishVerified = (error?: unknown) => {
+        if (!verified || verifiedSettled) return;
+        verifiedSettled = true;
+        try {
+          signal?.throwIfAborted();
+          if (!error) verified.finish(decoder.end());
+          resolve({ status: res.statusCode ?? 0, body: verified.result(error).text, streaming });
+        } catch (failure) { reject(failure); }
+      };
+      const fail = (error: unknown) => {
+        signal?.removeEventListener('abort', onAbort);
+        if (verified && !signal?.aborted) finishVerified(error);
+        else reject(error);
+      };
+      if (verified) onRequestError = fail;
       res.on('data', (c) => {
-        if (signal?.aborted) return;
+        if (signal?.aborted || verifiedSettled) return;
         const chunk = decoder.write(c);
         if (!streaming) { data += chunk; return; }
+        if (verified) { verified.push(chunk); return; }
         for (const payload of parser.push(chunk)) {
           const text = extractDelta(payload);
           if (text && !signal?.aborted) { data += text; onDelta!(text); }
         }
       });
-      res.on('error', reject);
-      res.on('aborted', () => reject(new Error('模型输出连接中断，请重试。')));
+      res.on('error', fail);
+      res.on('aborted', () => fail(new Error('模型输出连接中断，请重试。')));
       res.on('end', () => {
         signal?.removeEventListener('abort', onAbort);
+        if (verified) { finishVerified(); return; }
         if (streaming && !parser.done) { reject(new Error('模型输出连接中断，请重试。')); return; }
         resolve({ status: res.statusCode ?? 0, body: data, streaming });
       });
     });
     req.on('error', (e) => {
       signal?.removeEventListener('abort', onAbort);
-      reject(e);
+      onRequestError(e);
     });
     options?.onSend?.(Date.now());
     req.write(body);
@@ -115,6 +139,7 @@ export async function visionChat(
     throw new Error(`Vision HTTP ${raw.status}: ${raw.body.slice(0, 300)}`);
   }
   const text = raw.streaming ? raw.body : extractVisionText(raw.body);
+  if (!raw.streaming && options?.verifyInterviewCompletion) validateInterviewCompletion(raw.body, text);
   if (!text) throw new Error('视觉模型未返回最终答案，请重试或检查模型设置。');
   if (!raw.streaming && !signal?.aborted) onDelta?.(text);
   return text;

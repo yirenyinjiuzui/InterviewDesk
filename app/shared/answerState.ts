@@ -22,7 +22,8 @@ export function updateAnswers(sessions: StoredSession[], event: LlmEvent, now = 
       if (event.kind === 'delta') return { ...turn, text: turn.text + event.text, firstTokenMs: turn.firstTokenMs ?? (event.text ? measuredMs(now, turn.requestStartedAt) : undefined) };
       if (event.kind === 'done') return { ...turn, text: event.text || turn.text, status: 'done', bankQuestion: event.bankQuestion ?? turn.bankQuestion, completedMs: measuredMs(now, turn.requestStartedAt), firstTokenMs: turn.firstTokenMs ?? ((event.text || turn.text) ? measuredMs(now, turn.requestStartedAt) : undefined) };
       if (event.kind === 'cancelled') return { ...turn, status: 'cancelled', error: event.message };
-      return { ...turn, status: 'error', error: event.message };
+      return { ...turn, status: 'error', error: event.message,
+        ...(event.incomplete ? { incomplete: true, text: event.partialText || turn.text } : {}) };
     }),
   }));
 }
