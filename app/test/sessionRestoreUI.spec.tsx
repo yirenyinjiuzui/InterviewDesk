@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { App } from '../src/App';
@@ -307,12 +307,12 @@ it('preserves per-session drafts across tray navigation and capture and leaves f
     await act(async () => root.render(<App />));
     await click('复盘：个人笔记');
     await edit('');
-    mkdirSync(file + '.tmp');
+    // Inject the IPC save error directly; the storage suite tests OS rename failures.
+    saveSessions.mockRejectedValueOnce(new Error('Synthetic archive write failure'));
     await click('保存笔记');
     expect(note().value).toBe('');
     expect(container.textContent).toContain('保存失败');
     expect(readFileSync(file)).toEqual(original);
-    rmSync(file + '.tmp', { recursive: true });
     const attempted = saveSessions.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(saveSessions).toHaveBeenCalledTimes(attempted);
