@@ -72,18 +72,43 @@ export function readyBankAnswers(library: InterviewLibrary, materialKey: string,
   });
 }
 
+function canonicalComparisons(text: string): string {
+  return text.normalize('NFKC').replace(/<>|≠/gu, '!=').replace(/≤/gu, '<=').replace(/≥/gu, '>=');
+}
+
 function normalize(text: string): string {
-  return text.normalize('NFKC').toLowerCase().replace(/^(?:(?:(?:next question|okay|ok|so|well|please|could you|can you|would you)\b|接下来|下一个问题|请问|请)[,，:：\s]*)+/i, '')
-    .replace(/\.(?=\s|$)/gu, '').replace(/[\s,!?，。！？、:：;；“”"‘’']+/gu, '');
+  return canonicalComparisons(text).toLowerCase().replace(/^(?:(?:(?:next question|okay|ok|so|well|please|could you|can you|would you)\b|接下来|下一个问题|请问|请)[,，:：\s]*)+/i, '')
+    .replace(/\.(?=\s|$)/gu, '').replace(/!(?!=)|[\s,?，。？、:：;；“”"‘’']+/gu, '');
 }
 function questionAliases(text: string): string[] {
   // Slashes inside a technical term (TCP/IP, CI/CD) belong to the question.
   return text.split(/\s+\/\s*|\s*\/\s+|(?<=[?!？。！])\/|(?<=[\p{Script=Han}])\/(?=[a-z])|(?<=[a-z])\/(?=[\p{Script=Han}])|\n|\s+\|\s+/iu);
 }
 
-export function compatibleBankTerms(question: string, entry: string): boolean {
-  const tokens = (s: string) => (s.toLowerCase().match(/\bc(?:\+\+|#)(?!\w)|[<>]=?|[!=]=/g) ?? []).sort().join(' ');
-  return questionAliases(entry).some((alias) => tokens(alias) === tokens(question));
+function bankTerms(text: string): string {
+  const canonical = canonicalComparisons(text).toLowerCase().replace(/[’‘]/gu, "'");
+  // Keep meaningful tokens even when the ordinary exact/fuzzy key removes punctuation.
+  const symbols = [...canonical.matchAll(/\b(?:c\+\+|c#|[a-z][a-z0-9]*(?:\/[a-z][a-z0-9]*)+)|!==|===|!=|==|[<>]=?|=/gu)]
+    .map(({ 0: symbol, index }) => {
+      if (!/^[!<>=]/u.test(symbol)) return [symbol];
+      // The same operator is not enough: a < b and b < a can give opposite answers.
+      const left = canonical.slice(0, index).match(/([\w.$]+)\s*$/u)?.[1];
+      const right = canonical.slice(index + symbol.length).match(/^\s*([\w.$]+)/u)?.[1];
+      return left && right ? [symbol, left, right] : [symbol];
+    });
+  const negation = [...canonical.matchAll(/\b(?:cannot|not|never|without|no|neither|nor)\b|n't\b|没有|不能|无法|并非|不是|不|没|非|(?<![\p{L}\p{N}])!(?=[\w(])/gu)]
+    .map(({ 0: token, index }) => {
+      // Compare the immediate target too, not just the presence/count of negation.
+      const target = canonical.slice(index + token.length).match(/^\s*\(?([\w.$]+|\p{Script=Han}{1,2})/u)?.[1];
+      return [token === "n't" || token === 'cannot' ? 'not' : token, target ?? ''];
+    });
+  return JSON.stringify([symbols, negation]);
+}
+
+/** Keep candidates that agree on explicit meaning before either reuse route can rank them. */
+export function compatibleBankAliases(question: string, entry: string): string[] {
+  const terms = bankTerms(question);
+  return questionAliases(entry).filter((alias) => bankTerms(alias) === terms);
 }
 
 function technicalSymbols(text: string): string { return text.replace(/[\p{L}\p{N}]/gu, ''); }
@@ -93,14 +118,13 @@ function grams(text: string): Set<string> { return new Set(Array.from({ length: 
 export function matchBankAnswer(question: string, library: InterviewLibrary, materialKey: string, generalKey?: string) {
   const needle = normalize(question);
   if (!needle) return;
-  const ranked = readyBankAnswers(library, materialKey, generalKey).map((entry) => ({ ...entry, score: Math.max(...questionAliases(entry.question).map((alias) => {
+  const ranked = readyBankAnswers(library, materialKey, generalKey).map((entry) => ({ ...entry, score: Math.max(0, ...compatibleBankAliases(question, entry.question).map((alias) => {
     const text = normalize(alias);
     if (text === needle) return 1;
     if (needle.length < 6 || text.length < 6 || technicalSymbols(text) !== technicalSymbols(needle)) return 0;
     if (!text || Math.min(text.length, needle.length) / Math.max(text.length, needle.length) < 0.85) return 0;
-    // Do not collapse differing numbers or negated variants into a cached answer.
+    // Do not collapse differing numbers into a cached answer.
     if (JSON.stringify(text.match(/\d+/g)) !== JSON.stringify(needle.match(/\d+/g))) return 0;
-    if (/\b(?:not|never|without)\b|不|没|无法|不能/i.test(question) !== /\b(?:not|never|without)\b|不|没|无法|不能/i.test(alias)) return 0;
     const a = grams(needle), b = grams(text);
     return 2 * [...a].filter((v) => b.has(v)).length / (a.size + b.size);
   })) })).sort((a, b) => b.score - a.score);
