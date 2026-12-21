@@ -53,12 +53,15 @@ vi.mock('electron', async () => {
               for (const byte of first) response.emit('data', Buffer.from([byte]));
               setTimeout(() => {
                 response.emit('data', Buffer.from('data: {"choices":[{"delta":{"content":"世界"}}]}\n\n'));
-                if (model !== 'stream-cutoff') response.emit('data', Buffer.from('data: [DONE]\n\n'));
+                if (model === 'stream-network') { response.emit('aborted'); return; }
+                if (model === 'stream-finish-reason') {
+                  response.emit('data', Buffer.from('data: {"choices":[{"finish_reason":"stop"}]}'));
+                } else if (model !== 'stream-cutoff') response.emit('data', Buffer.from('data: [DONE]\n\n'));
                 response.emit('end');
               }, 10);
               return;
             }
-            response.emit('data', Buffer.from(model === 'broken' ? 'Permission denied' : JSON.stringify({ choices: [{ message: { content: model } }] })));
+            response.emit('data', Buffer.from(model === 'broken' ? 'Permission denied' : JSON.stringify({ choices: [{ message: { content: model }, ...(model === 'limited-json' ? { finish_reason: 'length' } : {}) }] })));
             response.emit('end');
           });
         },
@@ -83,6 +86,23 @@ describe('concurrent vision transport', () => {
     expect(deltas).toEqual(['你好', '世界']);
     expect(JSON.parse(state.requests[0].body).stream).toBe(true);
   });
+
+  it('accepts a valid terminal reason on the verified interview route, with no [DONE]', async () => {
+    const { visionChat } = await import('../electron/llm/vision');
+    const delta = vi.fn();
+    await expect(visionChat({ baseUrl: 'https://fixture/v1', model: 'stream-finish-reason', apiKey: 'fixture' },
+      [], undefined, delta, { verifyInterviewCompletion: true })).resolves.toBe('你好世界');
+    expect(delta.mock.calls.flat()).toEqual(['你好', '世界']);
+  });
+
+  it.each([['stream-cutoff', 'eof'], ['stream-network', 'network'], ['limited-json', 'length']])(
+    'does not complete a partial interview answer on the vision route: %s', async (model, reason) => {
+      const { visionChat } = await import('../electron/llm/vision');
+      await expect(visionChat({ baseUrl: 'https://fixture/v1', model, apiKey: 'fixture' },
+        [], undefined, model.startsWith('stream-') ? vi.fn() : undefined, { verifyInterviewCompletion: true }))
+        .rejects.toMatchObject({ reason, partialText: model.startsWith('stream-') ? '你好世界' : model });
+    },
+  );
 
   it('preserves memo generation limits on the selected model transport', async () => {
     const { visionChat } = await import('../electron/llm/vision');
