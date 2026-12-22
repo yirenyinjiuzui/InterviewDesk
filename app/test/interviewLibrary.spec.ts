@@ -259,3 +259,64 @@ it('refuses to save after the initialized profile disappears, preserving questio
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it.each(['reopened-save', 'live-prepare'] as const)(
+  'refuses to rewrite a library containing pre-existing orphaned history (%s)', (mode) => {
+    const { root, dir } = folder();
+    const file = join(dir, 'orphan-history.sqlite');
+    const keep = 'Fictional retained question?', orphan = 'Fictional partially restored question?';
+    const answer = (role: string) => ({ english: 'Fictional answer ' + role, chinese: '虚构答案', materialKey: role });
+    let store = new InterviewLibraryStore(file);
+    try {
+      store.save({ questions: [keep, orphan], answers: { [keep]: answer('keep-A'), [orphan]: answer('A') } });
+      store.save({ questions: [keep, orphan], answers: { [keep]: answer('keep-B'), [orphan]: answer('B') } });
+      const db = new DatabaseSync(file);
+      db.prepare('DELETE FROM questions WHERE text=?').run(orphan);
+      db.close();
+      if (mode === 'reopened-save') {
+        store.close();
+        store = new InterviewLibraryStore(file);
+      }
+      const before = readFileSync(file);
+      const beforeLibrary = store.get();
+      expect(beforeLibrary.answerHistory?.[orphan]).toEqual([answer('A')]);
+      let error: unknown;
+      try {
+        if (mode === 'reopened-save') store.save({ ...beforeLibrary, resumeText: 'New unrelated fictional CV text' });
+        else store.save({ mode: 'prepare', questions: [keep], answers: { [keep]: answer('keep-C') } });
+      } catch (e) { error = e; }
+      const check = new DatabaseSync(file, { readOnly: true });
+      try {
+        expect({
+          rejected: error instanceof Error && /orphan|历史答案缺少对应题目/.test(error.message),
+          unchanged: readFileSync(file).equals(before),
+          history: check.prepare('SELECT question, english FROM answer_history ORDER BY question').all(),
+          current: check.prepare('SELECT text, english FROM questions ORDER BY position').all(),
+        }).toEqual({
+          rejected: true, unchanged: true,
+          history: [{ question: orphan, english: 'Fictional answer A' }, { question: keep, english: 'Fictional answer keep-A' }],
+          current: [{ text: keep, english: 'Fictional answer keep-B' }],
+        });
+      } finally { check.close(); }
+      expect(store.get()).toEqual(beforeLibrary);
+      // Repair only a disposable synthetic copy by restoring the exact question.
+      const repair = new DatabaseSync(file);
+      repair.prepare('INSERT INTO questions(position,text,english,chinese,material_key) VALUES (1,?,?,?,?)')
+        .run(orphan, answer('B').english, answer('B').chinese, answer('B').materialKey);
+      repair.close();
+      store.save({ ...store.get(), resumeText: 'New independent fictional CV' });
+      store.close(); store = new InterviewLibraryStore(file);
+      expect(store.get().answerHistory?.[orphan]).toEqual([answer('A')]);
+      expect(store.get().answers?.[orphan]).toEqual(answer('B'));
+      expect(store.get().answerHistory?.[keep]).toEqual([answer('keep-A')]);
+      // Normal intentional deletion of an existing, valid question still prunes its history.
+      store.save({ ...store.get(), questions: [keep] });
+      expect(store.get().answerHistory?.[orphan]).toBeUndefined();
+      expect(store.get().answerHistory?.[keep]).toEqual([answer('keep-A')]);
+    } finally {
+      store.close();
+      if (!resolve(dir).startsWith(root + sep)) throw Error('invalid path');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
