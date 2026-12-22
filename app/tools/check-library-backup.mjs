@@ -107,6 +107,12 @@ function check(file) {
       }
       const orphan = db.prepare('SELECT 1 FROM answer_history AS a WHERE a.question IS NULL OR a.question NOT IN (SELECT text FROM questions WHERE text IS NOT NULL) LIMIT 1');
       if (orphan.get()) throw new BackupCheckError('发现找不到对应题目的历史答案；请保留副本以便进一步核对。');
+      // Match the live store's protection before calling a restore copy safe.
+      const conflict = db.prepare(`SELECT 1 FROM answer_history AS h JOIN questions AS q
+        ON q.text = h.question COLLATE BINARY AND q.material_key = h.material_key COLLATE BINARY
+        WHERE q.english COLLATE BINARY IS NOT h.english OR q.chinese COLLATE BINARY IS NOT h.chinese
+        LIMIT 1`).get();
+      if (conflict) throw new BackupCheckError('同一题目与同一资料的当前和历史答案冲突；请保留原副本并核对，未修改记录。');
       const summary = db.prepare(`SELECT (SELECT COUNT(*) FROM questions) AS questions,
         (SELECT COUNT(*) FROM questions WHERE english <> '' OR chinese <> '') AS currentAnswers,
         (SELECT COUNT(*) FROM answer_history) AS priorAnswers`).get();

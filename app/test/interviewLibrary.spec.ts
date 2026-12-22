@@ -320,3 +320,58 @@ it.each(['reopened-save', 'live-prepare'] as const)(
     }
   },
 );
+
+it.each(['ordinary-save', 'checkpoint', 'blank-current', 'identical'] as const)(
+  'preserves pre-existing same-material answer conflicts without choosing a winner (%s)', (mode) => {
+    const { root, dir } = folder();
+    const file = join(dir, 'same-slot.sqlite');
+    const question = 'Fictional question?', keep = 'Another fictional question?';
+    const current = { english: 'Current synthetic answer', chinese: '当前虚构答案', materialKey: mode === 'blank-current' ? '' : 'A' };
+    const prior = { ...current, materialKey: 'B', english: 'Prior synthetic answer' };
+    let store = new InterviewLibraryStore(file);
+    try {
+      store.save({ questions: [question, keep], answers: { [question]: prior } });
+      store.save({ questions: [question, keep], answers: { [question]: current } });
+      store.close();
+      const db = new DatabaseSync(file);
+      try {
+        // Simulate a partial restore retaining two answers in one material slot.
+        const duplicate = mode === 'identical' ? current : mode === 'checkpoint'
+          ? { ...current, chinese: '不同的历史译文' } : { ...current, english: 'Older conflicting synthetic answer' };
+        if (mode === 'blank-current') db.prepare("UPDATE questions SET english='', chinese='' WHERE text=?").run(question);
+        db.prepare('INSERT INTO answer_history VALUES (?,?,?,?)')
+          .run(question, current.materialKey, duplicate.english, duplicate.chinese);
+      } finally { db.close(); }
+      store = new InterviewLibraryStore(file);
+      const before = readFileSync(file), beforeLibrary = store.get();
+      if (mode === 'identical') {
+        store.save({ ...beforeLibrary, resumeText: 'Updated fictional CV' });
+        store.close(); store = new InterviewLibraryStore(file);
+        expect(store.get().answers?.[question]).toEqual(current);
+        expect(store.get().answerHistory?.[question]).toEqual([prior]);
+        return;
+      }
+      let failure: unknown;
+      try {
+        if (mode === 'checkpoint') store.save({ mode: 'prepare', questions: [keep],
+          answers: { [keep]: { ...prior, materialKey: 'C' } } });
+        else store.save({ ...beforeLibrary, resumeText: 'Updated fictional CV' });
+      } catch (error) { failure = error; }
+      const after = new DatabaseSync(file, { readOnly: true });
+      try {
+        expect({
+          refused: failure instanceof Error && /conflicting.*answer|同一资料.*答案冲突/i.test(failure.message),
+          unchanged: readFileSync(file).equals(before),
+          historyCount: after.prepare('SELECT COUNT(*) AS n FROM answer_history').get()?.n,
+          unchangedLibrary: JSON.stringify(store.get()) === JSON.stringify(beforeLibrary),
+        }).toEqual({ refused: true, unchanged: true, historyCount: 2, unchangedLibrary: true });
+      } finally { after.close(); }
+      store.close(); store = new InterviewLibraryStore(file);
+      expect(store.get()).toEqual(beforeLibrary);
+    } finally {
+      store.close();
+      if (!resolve(dir).startsWith(root + sep)) throw Error('invalid path');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
