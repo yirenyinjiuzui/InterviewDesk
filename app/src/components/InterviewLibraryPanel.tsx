@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { InterviewBankAnswer, InterviewLibrary, InterviewLibraryUpdate, PersonalInfo, PersonalInfoCategory, StoredSession } from '../../shared/protocol';
-import { LEGACY_GLOBAL_SOURCE } from '../../shared/interviewLibrary';
+import { LEGACY_GLOBAL_SOURCE, questionIdentityIssue } from '../../shared/interviewLibrary';
 import { PERSONAL_INFO_CATEGORIES } from '../../shared/sessionMaterials';
 import { answerForMaterial, bankMaterialKey, generalBankKey, validAnswerLanguages, parseBankAnswer, bankAnswerText } from '../../shared/interviewBank';
 import { technicalKnowledge } from '../../shared/technicalKnowledge';
@@ -95,8 +95,14 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       if (materialRevision.current[target] === revision) setMessage((e as Error).message);
     }
   };
+  const checkLibraryIdentity = () => {
+    if (!questionIdentityIssue(library.questions)) return true;
+    setMessage(zh ? '题目原始标识异常，已拒绝保存或准备。请先备份并核对题库，以保留历史答案。'
+      : 'Unsafe question identity; saving and preparation are blocked. Back up and review the library to preserve answer history.');
+    return false;
+  };
   const save = async () => {
-    if (saveInProgress.current) return;
+    if (saveInProgress.current || !checkLibraryIdentity()) return;
     saveInProgress.current = true;
     setSaving(true);
     // Saving confirms the displayed draft, not a file still being parsed.
@@ -129,6 +135,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const editAnswer = (question: string, field: 'english' | 'chinese', text: string) => setAnswers((old) => ({ ...old,
     [question]: { english: currentAnswer(question, old)?.english ?? '', chinese: currentAnswer(question, old)?.chinese ?? '', [field]: text, materialKey } }));
   const prepareAll = async () => {
+    if (!checkLibraryIdentity()) return;
     preparing.current = true; setBusy(true); setMessage('');
     const next = { ...answers };
     let completed = 0;
