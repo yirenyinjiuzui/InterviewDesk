@@ -107,6 +107,16 @@ export class InterviewLibraryStore {
           LIMIT 1`).get()) {
         throw new Error('历史答案缺少对应题目，已拒绝保存以保留原题库和历史答案。请备份后核对。 / Orphan answer history; saving refused to preserve original data. Back up and review.');
       }
+      // A partial restore can contain two different answers for one exact
+      // question/material slot. Normal archival would overwrite the history,
+      // or cleanup could delete it even when the current answer is empty.
+      // Identical copies are safe to collapse; never choose between distinct data.
+      if (this.db.prepare(`SELECT 1 FROM answer_history AS h JOIN questions AS q
+          ON q.text = h.question COLLATE BINARY AND q.material_key = h.material_key COLLATE BINARY
+          WHERE q.english COLLATE BINARY IS NOT h.english OR q.chinese COLLATE BINARY IS NOT h.chinese
+          LIMIT 1`).get()) {
+        throw new Error('同一题目与同一资料的当前和历史答案冲突，已拒绝保存以保留原数据。请备份后核对。 / Conflicting current and historical answers for the same material; saving refused. Back up and review.');
+      }
       if (profile) {
         const resumeOnly = [profile.jdName, profile.jdText, profile.jdSource].every((v) => v === undefined);
         if (resumeOnly) {
