@@ -178,3 +178,91 @@ it.each([false, true])('does not auto-persist rejected materials (session rename
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+// Close while a save is unresolved risks losing the only editable draft on
+// failure; reopening earlier also lets a late success close the new dialog.
+it.each([
+  ['session', 'button'], ['session', 'cancel'], ['library', 'button'], ['library', 'cancel'],
+] as const)('retains the materials draft if %s save is pending and %s closes', async (stage, closeWith) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mc-material-close-pending-'));
+  const file = join(dir, 'sessions.json');
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  const target = { id: 'target', name: '虚构面试 A', createdAt: 2, turns: [], segments: [], jdText: 'Fictional original A' };
+  const other = { ...target, id: 'other', name: '虚构面试 B', jdText: 'Fictional original B' };
+  store.save({ sessions: [target, other], currentId: target.id });
+  const library = { resumeName: '', resumeText: '', resumeSource: '', questions: [] };
+  let rejectPending!: (reason: Error) => void;
+  const pending = new Promise<never>((_, reject) => { rejectPending = reject; });
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const saveLibrary = vi.fn(async () => library);
+  if (stage === 'session') saveSessions.mockImplementationOnce(() => pending);
+  else saveLibrary.mockImplementationOnce(() => pending);
+  const subscribe = () => () => undefined;
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('React', React);
+  const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => library, saveSessions, saveLibrary,
+    onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe, onShotHotkey: subscribe,
+    onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
+  });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  const dialog = () => container.querySelector<HTMLDialogElement>('.material-dialog');
+  const button = (label: RegExp, scope: ParentNode = container) => {
+    const found = [...scope.querySelectorAll('button')].find(b => label.test(b.textContent ?? ''));
+    expect(found).toBeDefined();
+    return found!;
+  };
+  const read = () => new SessionStore(file).load();
+  try {
+    await act(async () => root.render(<App />));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => button(/^面试资料$|^Materials$/).click());
+    const field = dialog()!.querySelector<HTMLTextAreaElement>('textarea[data-library="jd"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Fictional pending revision');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button(/保存并用于本场|Save and use for this session/, dialog()!).click());
+    expect(saveSessions).toHaveBeenCalledTimes(1);
+    expect(saveLibrary).toHaveBeenCalledTimes(stage === 'library' ? 1 : 0);
+    if (closeWith === 'button') {
+      await act(async () => button(/^关闭$|^Close$/, dialog()!).click());
+    } else {
+      const cancel = new Event('cancel', { cancelable: true });
+      await act(async () => { dialog()!.dispatchEvent(cancel); });
+      expect(cancel.defaultPrevented).toBe(true);
+    }
+    expect(dialog()).not.toBeNull();
+    expect(button(/^关闭$|^Close$/, dialog()!).disabled).toBe(true);
+    expect(field.value).toBe('Fictional pending revision');
+    await act(async () => rejectPending(new Error('Fictional delayed write failure')));
+    expect(dialog()!.textContent).toContain('Fictional delayed write failure');
+    expect(field.value).toBe('Fictional pending revision');
+    expect(button(/^关闭$|^Close$/, dialog()!).disabled).toBe(false);
+    expect(read().sessions.find(s => s.id === target.id)?.jdText)
+      .toBe(stage === 'session' ? target.jdText : 'Fictional pending revision');
+    expect(read().sessions.find(s => s.id === other.id)).toEqual(other);
+    await act(async () => button(/保存并用于本场|Save and use for this session/, dialog()!).click());
+    expect(dialog()).toBeNull();
+    expect(read().sessions.find(s => s.id === target.id)?.jdText).toBe('Fictional pending revision');
+    expect(read().sessions.find(s => s.id === other.id)).toEqual(other);
+    await act(async () => button(/^面试资料$|^Materials$/).click());
+    expect(dialog()!.querySelector<HTMLTextAreaElement>('textarea[data-library="jd"]')!.value).toBe('Fictional pending revision');
+    await act(async () => button(/^关闭$|^Close$/, dialog()!).click());
+    expect(dialog()).toBeNull();
+  } finally {
+    // Settle the controlled promise even on baseline assertion failure.
+    await act(async () => rejectPending(new Error('Fictional test cleanup')));
+    await act(async () => root.unmount());
+    vi.useRealTimers(); container.remove();
+    if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
