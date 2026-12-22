@@ -98,6 +98,15 @@ export class InterviewLibraryStore {
         if (this.initialized) throw this.missingProfile();
         this.assertNoPartialInitialization();
       }
+      // An independently damaged or partially restored library may already
+      // contain historical answers with no corresponding question. The cleanup
+      // below is intentional only for questions removed by this save, never
+      // for history already orphaned when the transaction begins.
+      if (this.db.prepare(`SELECT 1 FROM answer_history AS h
+          WHERE NOT EXISTS (SELECT 1 FROM questions AS q WHERE q.text = h.question COLLATE BINARY)
+          LIMIT 1`).get()) {
+        throw new Error('历史答案缺少对应题目，已拒绝保存以保留原题库和历史答案。请备份后核对。 / Orphan answer history; saving refused to preserve original data. Back up and review.');
+      }
       if (profile) {
         const resumeOnly = [profile.jdName, profile.jdText, profile.jdSource].every((v) => v === undefined);
         if (resumeOnly) {
