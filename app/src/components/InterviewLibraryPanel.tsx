@@ -67,18 +67,30 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     question.toLowerCase().includes(search.trim().toLowerCase()));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const materialRevision = useRef({ resume: 0, jd: 0 });
+  const editMaterial = (slot: 'resume' | 'jd', fields: Partial<typeof draft>) => {
+    materialRevision.current[slot]++;
+    setDraft(old => ({ ...old, ...fields }));
+  };
   const importFile = async (slot: 'resume' | 'jd' | 'legacy') => {
+    const target = slot === 'jd' ? 'jd' : 'resume';
+    const revision = ++materialRevision.current[target];
     try {
       const result = await window.mc.pickKnowledge(slot);
-      if (!result) return;
+      if (!result || materialRevision.current[target] !== revision) return;
       if (!result.text.trim()) { setMessage(zh ? '文件没有可读取的文字，请换用文本文件。' : 'No readable text in this file.'); return; }
       setDraft((old) => slot !== 'jd' ? { ...old, resumeName: result.name, resumeText: result.text, resumeSource: result.name }
         : { ...old, jdName: result.name, jdText: result.text, jdSource: result.name });
       // Clear a stale import message only after readable material was imported.
       setMessage('');
-    } catch (e) { setMessage((e as Error).message); }
+    } catch (e) {
+      if (materialRevision.current[target] === revision) setMessage((e as Error).message);
+    }
   };
   const save = async () => {
+    // Saving confirms the displayed draft, not a file still being parsed.
+    materialRevision.current.resume++;
+    materialRevision.current.jd++;
     setBusy(true); setMessage('');
     try {
       const savedAnswers = { ...answers };
@@ -139,6 +151,8 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       setMessage(zh ? '该会话没有可导入的简历或 JD，草稿未改动。' : 'This session has no resume or job description to import. The draft is unchanged.');
       return;
     }
+    if (hasResume) materialRevision.current.resume++;
+    if (hasJd) materialRevision.current.jd++;
     setDraft(old => ({
       ...old,
       ...(hasResume ? { resumeName: s.resumeName ?? s.kbName ?? '', resumeText, resumeSource: s.name } : {}),
@@ -162,7 +176,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           <select className="session-select" aria-label={zh ? '从已有会话导入' : 'Import saved materials'} value="" onChange={(e) => {
             const source = e.target.value;
             if (source === 'legacy-global-resume') void importFile('legacy');
-            else if (source === 'legacy-default-jd') setDraft({ ...draft, jdName: library.jdName ?? '', jdText: library.jdText ?? '', jdSource: library.jdSource ?? '' });
+            else if (source === 'legacy-default-jd') editMaterial('jd', { jdName: library.jdName ?? '', jdText: library.jdText ?? '', jdSource: library.jdSource ?? '' });
             else { const session = sessions.find((s) => s.id === source); if (session) useSession(session); }
           }}>
             <option value="">{zh ? '选择会话' : 'Select session'}</option>
@@ -172,11 +186,11 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           </select>
         </details>
         <div className="library-actions"><strong>{zh ? '简历' : 'Resume'}</strong><button className="btn btn-sm" onClick={() => void importFile('resume')}>{zh ? '导入简历' : 'Import resume'}</button></div>
-        <input data-library="name" aria-label={zh ? '简历名称' : 'Resume name'} placeholder={zh ? '简历名称' : 'Resume name'} value={draft.resumeName} onChange={(e) => setDraft({ ...draft, resumeName: e.target.value })} />
-        <textarea rows={4} data-library="resume" aria-label={zh ? '简历内容' : 'Resume text'} value={draft.resumeText} onChange={(e) => setDraft({ ...draft, resumeText: e.target.value, resumeSource: zh ? '手动编辑' : 'Manual entry' })} />
+        <input data-library="name" aria-label={zh ? '简历名称' : 'Resume name'} placeholder={zh ? '简历名称' : 'Resume name'} value={draft.resumeName} onChange={(e) => editMaterial('resume', { resumeName: e.target.value })} />
+        <textarea rows={4} data-library="resume" aria-label={zh ? '简历内容' : 'Resume text'} value={draft.resumeText} onChange={(e) => editMaterial('resume', { resumeText: e.target.value, resumeSource: zh ? '手动编辑' : 'Manual entry' })} />
         <div className="library-actions"><strong>{zh ? '岗位 JD' : 'Job description'}</strong><button className="btn btn-sm" onClick={() => void importFile('jd')}>{zh ? '导入 JD' : 'Import JD'}</button></div>
-        <input data-library="jd-name" aria-label={zh ? '岗位资料名称' : 'Job material name'} placeholder={zh ? '岗位资料名称' : 'Job material name'} value={draft.jdName ?? ''} onChange={(e) => setDraft({ ...draft, jdName: e.target.value })} />
-        <textarea rows={4} data-library="jd" aria-label={zh ? '岗位 JD 内容' : 'Job description text'} value={draft.jdText ?? ''} onChange={(e) => setDraft({ ...draft, jdText: e.target.value, jdSource: zh ? '手动编辑' : 'Manual entry' })} />
+        <input data-library="jd-name" aria-label={zh ? '岗位资料名称' : 'Job material name'} placeholder={zh ? '岗位资料名称' : 'Job material name'} value={draft.jdName ?? ''} onChange={(e) => editMaterial('jd', { jdName: e.target.value })} />
+        <textarea rows={4} data-library="jd" aria-label={zh ? '岗位 JD 内容' : 'Job description text'} value={draft.jdText ?? ''} onChange={(e) => editMaterial('jd', { jdText: e.target.value, jdSource: zh ? '手动编辑' : 'Manual entry' })} />
         {current && <details className="session-supplement personal-info">
           <summary>{zh ? '本场补充信息（可选）' : 'Session details (optional)'}</summary>
           <p className="settings-hint">{zh ? '补充到岗安排或纠正简历中的旧信息，仅用于本场。待确认内容不会当作事实。' : 'Add availability or correct outdated resume details for this session. Pending items are not treated as facts.'}</p>
