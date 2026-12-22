@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import type { InterviewBankAnswer, InterviewLibrary, InterviewLibraryUpdate, StoredSession } from '../shared/protocol';
-import { DEFAULT_INTERVIEW_QUESTIONS } from '../shared/interviewLibrary';
+import { DEFAULT_INTERVIEW_QUESTIONS, questionIdentityIssue } from '../shared/interviewLibrary';
 
 /** Local-only database. Sessions and encrypted API settings remain in their existing files. */
 export class InterviewLibraryStore {
@@ -48,9 +48,15 @@ export class InterviewLibraryStore {
     if (profile && [profile.resumeName, profile.resumeText, profile.resumeSource].some((v) => typeof v !== 'string')) throw new Error('Invalid interview library');
     if (profile && [profile.jdName, profile.jdText, profile.jdSource].some((v) => v !== undefined && typeof v !== 'string')) throw new Error('Invalid job material');
     const existing = this.db.prepare('SELECT id FROM profile WHERE id=1').get() ? this.get() : undefined;
+    if (existing && questionIdentityIssue(existing.questions)) {
+      throw new Error('题目原始标识异常，已拒绝保存以保留原题库和历史答案。请备份后核对。 / Unsafe question identity; saving refused to preserve the original library and answer history. Back up and review.');
+    }
     const supplied = value.answers ?? (preparing ? {} : existing?.answers) ?? {};
     if (Object.values(supplied).some((a) => !a || typeof a.english !== 'string' || typeof a.chinese !== 'string' || typeof a.materialKey !== 'string')) throw new Error('Invalid bank answer');
     const requested = [...new Set(value.questions.map((q) => q.trim()).filter(Boolean))];
+    if (questionIdentityIssue(requested)) {
+      throw new Error('题目必须为单行文本，已拒绝保存。 / Questions must be single-line text; save refused.');
+    }
     // Preparing an answer is a checkpoint, not confirmation of edits to the global question list.
     const completed = preparing ? requested.filter((q) => Object.hasOwn(supplied, q)) : requested;
     const questions = preparing ? [...new Set([...(existing?.questions ?? []), ...completed])] : requested;
