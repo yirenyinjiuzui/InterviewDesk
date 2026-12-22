@@ -88,12 +88,18 @@ function check(file) {
       // trims and deduplicates that list. Colliding slots can have distinct
       // stored answers even when SQLite's position primary key is valid.
       const questions = new Set();
+      let noncanonical = false;
       for (const row of db.prepare('SELECT text FROM questions').iterate()) {
-        const key = String(row.text).trim();
+        const text = String(row.text);
+        const key = text.trim();
         if (questions.has(key)) {
           throw new BackupCheckError('题目重复或去除首尾空白后冲突；保存可能丢失答案。请保留原副本，未修改或合并记录。');
         }
         questions.add(key);
+        noncanonical ||= !text || text !== key || /[\r\n]/.test(text);
+      }
+      if (noncanonical) {
+        throw new BackupCheckError('题目原始标识含首尾空白、空题或换行；编辑后可能丢失答案。请保留原副本，未修改记录。');
       }
       const profile = db.prepare('SELECT COUNT(*) AS total, COUNT(CASE WHEN id=1 THEN 1 END) AS initialized FROM profile').get();
       if (profile.total !== 1 || profile.initialized !== 1) {
