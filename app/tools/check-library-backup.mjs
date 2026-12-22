@@ -84,6 +84,17 @@ function check(file) {
       const integrity = db.prepare('PRAGMA quick_check(1)').get();
       if (integrity?.quick_check !== 'ok') throw new BackupCheckError('SQLite 结构检查未通过。');
       checkLayout(db);
+      // The editable library keys answers by question text, and its real save
+      // trims and deduplicates that list. Colliding slots can have distinct
+      // stored answers even when SQLite's position primary key is valid.
+      const questions = new Set();
+      for (const row of db.prepare('SELECT text FROM questions').iterate()) {
+        const key = String(row.text).trim();
+        if (questions.has(key)) {
+          throw new BackupCheckError('题目重复或去除首尾空白后冲突；保存可能丢失答案。请保留原副本，未修改或合并记录。');
+        }
+        questions.add(key);
+      }
       const profile = db.prepare('SELECT COUNT(*) AS total, COUNT(CASE WHEN id=1 THEN 1 END) AS initialized FROM profile').get();
       if (profile.total !== 1 || profile.initialized !== 1) {
         throw new BackupCheckError('没有唯一的初始化资料记录；不是有效的空题库。');
