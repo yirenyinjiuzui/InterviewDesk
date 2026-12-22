@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { resolve, join, sep } from 'path';
 import { InterviewLibraryStore } from '../electron/interviewLibrary';
 import { bankMaterialKey, matchBankAnswer } from '../shared/interviewBank';
@@ -161,5 +161,101 @@ it('does not introduce an unreadable multi-line question through a new save or p
     store.close();
     if(!resolve(dir).startsWith(root+sep))throw Error('invalid path');
     rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+it.each(['current-and-history', 'history-only', 'legacy-questions', 'missing-profile-table'] as const)(
+  'does not seed defaults over a partially restored library (%s)', (kind) => {
+    const { root, dir } = folder();
+    const file = join(dir, 'damaged.sqlite');
+    const question = 'Fictional role question?';
+    const answer = (role: string) => ({ english: 'Sample for ' + role, chinese: '虚构岗位答案', materialKey: role });
+    let store: InterviewLibraryStore | undefined;
+    try {
+      if (kind === 'legacy-questions') {
+        const db = new DatabaseSync(file);
+        db.exec("CREATE TABLE profile (id INTEGER PRIMARY KEY, resume_name TEXT, resume_text TEXT, resume_source TEXT); CREATE TABLE questions (position INTEGER PRIMARY KEY, text TEXT); INSERT INTO questions VALUES (0,'Legacy fictional question?')");
+        db.close();
+      } else {
+        store = new InterviewLibraryStore(file);
+        store.save({ questions: [question], answers: { [question]: answer('A') } });
+        store.save({ questions: [question], answers: { [question]: answer('B') } });
+        store.close(); store = undefined;
+        const db = new DatabaseSync(file);
+        if (kind === 'missing-profile-table') db.exec('DROP TABLE profile');
+        else db.exec('DELETE FROM profile');
+        if (kind === 'history-only') db.exec('DELETE FROM questions');
+        db.close();
+      }
+      const before = readFileSync(file);
+      // This is exactly the constructor used by application startup.
+      let startupError: unknown;
+      try { store = new InterviewLibraryStore(file, [session('newer', 9, 'Do not seed over saved answers')]); }
+      catch (error) { startupError = error; }
+      const counts = new DatabaseSync(file, { readOnly: true });
+      try {
+        expect({
+          rejected: startupError instanceof Error && /profile|资料记录/.test(startupError.message),
+          unchanged: readFileSync(file).equals(before),
+          questions: counts.prepare('SELECT COUNT(*) AS n FROM questions').get()?.n,
+          history: kind === 'legacy-questions' && !counts.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='answer_history'").get()
+            ? 0 : counts.prepare('SELECT COUNT(*) AS n FROM answer_history').get()?.n,
+        }).toEqual({ rejected: true, unchanged: true, questions: kind === 'history-only' ? 0 : 1,
+          history: kind === 'legacy-questions' ? 0 : 1 });
+      } finally { counts.close(); }
+      expect(readFileSync(file)).toEqual(before);
+      const check = new DatabaseSync(file, { readOnly: true });
+      try {
+        if (kind === 'legacy-questions') expect(check.prepare('SELECT text FROM questions').all()).toEqual([{ text: 'Legacy fictional question?' }]);
+        else {
+          if (kind !== 'history-only') expect(check.prepare('SELECT text, english FROM questions').all()).toEqual([{ text: question, english: 'Sample for B' }]);
+          expect(check.prepare('SELECT english FROM answer_history').all()).toEqual([{ english: 'Sample for A' }]);
+        }
+      } finally { check.close(); }
+      if (kind === 'current-and-history') {
+        // Only a deliberately repaired disposable copy can be reopened.
+        const repaired = new DatabaseSync(file);
+        repaired.prepare('INSERT INTO profile (id, resume_name, resume_text, resume_source) VALUES (1,?,?,?)')
+          .run('Recovered fictional CV', 'Fictional CV text', 'manual repair');
+        repaired.close();
+        store = new InterviewLibraryStore(file);
+        const restored = store.get();
+        expect(restored.questions).toEqual([question]);
+        expect(restored.answers?.[question]).toEqual(answer('B'));
+        expect(restored.answerHistory?.[question]).toEqual([answer('A')]);
+      }
+    } finally {
+      store?.close();
+      if (!resolve(dir).startsWith(root + sep)) throw Error('invalid path');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+it('refuses to save after the initialized profile disappears, preserving question and answer history bytes', () => {
+  const { root, dir } = folder();
+  const file = join(dir, 'external-edit.sqlite');
+  const q = 'Fictional current question?';
+  const store = new InterviewLibraryStore(file);
+  try {
+    store.save({ questions: [q], answers: { [q]: { english: 'old', chinese: '旧', materialKey: 'old' } } });
+    store.save({ questions: [q], answers: { [q]: { english: 'current', chinese: '新', materialKey: 'current' } } });
+    const db = new DatabaseSync(file);
+    db.exec('DELETE FROM profile'); db.close();
+    const before = readFileSync(file);
+    let saveError: unknown;
+    try { store.save({ questions: ['New fictional question?'] }); } catch (error) { saveError = error; }
+    const check = new DatabaseSync(file, { readOnly: true });
+    try {
+      expect({ rejected: saveError instanceof Error && /profile|资料记录/.test(saveError.message),
+        unchanged: readFileSync(file).equals(before),
+        questions: check.prepare('SELECT text, english FROM questions').all(),
+        history: check.prepare('SELECT english FROM answer_history').all(),
+      }).toEqual({ rejected: true, unchanged: true, questions: [{ text: q, english: 'current' }], history: [{ english: 'old' }] });
+    } finally { check.close(); }
+  } finally {
+    store.close();
+    if (!resolve(dir).startsWith(root + sep)) throw Error('invalid path');
+    rmSync(dir, { recursive: true, force: true });
   }
 });
