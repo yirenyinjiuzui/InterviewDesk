@@ -396,6 +396,113 @@ describe('Interview materials import retry', () => {
   });
 
 
+  it.each(['failure', 'success'] as const)('reports the actual checkpoint outcome after stopping preparation (%s)', async (outcome) => {
+    const file = join(dir, 'stop-checkpoint.sqlite');
+    let store = new InterviewLibraryStore(file);
+    const question = 'Fictional first question?', next = 'Fictional next question?', other = 'Fictional saved question?';
+    const current = { id: 'A', name: 'Fictional interview', createdAt: 1, turns: [], resumeText: 'Synthetic CV', jdText: 'Synthetic job' };
+    const saved = { english: 'Fictional existing response.', chinese: '这是已有虚构答案。', materialKey: bankMaterialKey(current.resumeText, current.jdText) };
+    const generated = { english: 'Fictional newly prepared response.', chinese: '这是新生成的虚构答案。', materialKey: saved.materialKey };
+    store.save({ questions: [question, next, other], answers: { [other]: saved } });
+    let resolveWrite!: () => void, rejectWrite!: (error: Error) => void;
+    const write = new Promise<void>((resolve, reject) => { resolveWrite = resolve; rejectWrite = reject; });
+    const prepareBankAnswer = vi.fn().mockResolvedValue(generated);
+    const llmCancel = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel });
+    const onSave = vi.fn(async (update: import('../shared/protocol').InterviewLibraryUpdate) => { store.save(update); })
+      .mockImplementationOnce(async update => { await write; store.save(update); });
+    const onApply = vi.fn(), onClose = vi.fn();
+    const button = (name: string) => [...container.querySelectorAll('button')].find(b => b.textContent === name);
+    const status = () => container.querySelector('[role="status"]')?.textContent ?? '';
+    try {
+      await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel library={store.get()}
+        current={current} sessions={[current]} hasLegacyFile={false} onSave={onSave} onApply={onApply} onClose={onClose}/></I18nProvider>));
+      await act(async () => button('题库')!.click());
+      await act(async () => button('准备全部答案')!.click());
+      expect(prepareBankAnswer).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(store.get().answers).toEqual({ [other]: saved });
+      await act(async () => button('停止准备')!.click());
+      const stoppingMessage = status();
+      if (outcome === 'failure') await act(async () => rejectWrite(new Error('Fictional checkpoint disk failure')));
+      else await act(async () => resolveWrite());
+      // Verify the real reopened SQLite contents before interpreting the UI.
+      store.close();
+      store = new InterviewLibraryStore(file);
+      expect(store.get().answers).toEqual(outcome === 'failure' ? { [other]: saved } : { [question]: generated, [other]: saved });
+      expect(prepareBankAnswer).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(onApply).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      if (outcome === 'failure') expect(status()).toContain('Fictional checkpoint disk failure');
+      else expect(status()).toContain('已停止');
+      expect(stoppingMessage).toContain('等待');
+      expect(button('停止准备')).toBeUndefined();
+      expect(button('准备全部答案')?.disabled).toBe(false);
+      if (outcome === 'failure') {
+        await act(async () => button('准备全部答案')!.click());
+        expect(prepareBankAnswer).toHaveBeenCalledTimes(3);
+        expect(onSave).toHaveBeenCalledTimes(3);
+        expect(status()).toContain('已准备');
+        store.close();
+        store = new InterviewLibraryStore(file);
+        expect(store.get().answers).toEqual({ [question]: generated, [next]: generated, [other]: saved });
+      }
+    } finally {
+      await act(async () => rejectWrite(new Error('Fictional cleanup')));
+      store.close();
+    }
+  });
+
+  it.each(['resolve', 'reject'] as const)('stopping before the mock answer arrives never starts a checkpoint (%s)', async (outcome) => {
+    let finish!: (value: { english: string; chinese: string; materialKey: string }) => void;
+    let fail!: (error: Error) => void;
+    const pending = new Promise<{ english: string; chinese: string; materialKey: string }>((resolve, reject) => { finish = resolve; fail = reject; });
+    const prepareBankAnswer = vi.fn(() => pending), llmCancel = vi.fn();
+    vi.stubGlobal('mc', { llmCancel, prepareBankAnswer });
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    const button = (name: string) => [...container.querySelectorAll('button')].find(b => b.textContent === name);
+    try {
+      await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel
+        library={{ resumeName: '', resumeText: '', resumeSource: '', questions: ['Fictional question?', 'Fictional next?'] }}
+        sessions={[]} hasLegacyFile={false} {...callbacks}/></I18nProvider>));
+      await act(async () => button('题库')!.click());
+      await act(async () => button('准备全部答案')!.click());
+      await act(async () => button('停止准备')!.click());
+      expect(llmCancel).toHaveBeenCalledTimes(1);
+      if (outcome === 'resolve') await act(async () => finish({ english: 'Synthetic delayed answer.', chinese: '虚构迟到答案。', materialKey: 'synthetic' }));
+      else await act(async () => fail(new Error('Fictional cancelled request')));
+      expect(prepareBankAnswer).toHaveBeenCalledTimes(1);
+      expect(callbacks.onSave).not.toHaveBeenCalled();
+      expect(callbacks.onApply).not.toHaveBeenCalled();
+      expect(container.querySelector('[role="status"]')?.textContent).toContain('已停止');
+      expect(button('停止准备')).toBeUndefined();
+      expect(button('准备全部答案')?.disabled).toBe(false);
+    } finally { await act(async () => fail(new Error('Fictional cleanup'))); }
+  });
+
+  it('does not offer a misleading stop-preparation action during an explicit materials save', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const callbacks = { onSave: vi.fn(async () => pending), onApply: vi.fn(async () => {}), onClose: vi.fn() };
+    vi.stubGlobal('mc', { llmCancel: vi.fn(), prepareBankAnswer: vi.fn() });
+    const button = (name: string) => [...container.querySelectorAll('button')].find(b => b.textContent === name);
+    await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel
+      library={{ resumeName: '', resumeText: '', resumeSource: '', questions: ['Fictional question?'] }}
+      sessions={[]} hasLegacyFile={false} {...callbacks}/></I18nProvider>));
+    try {
+      await act(async () => button('题库')!.click());
+      await act(async () => button('保存并用于本场')!.click());
+      expect(callbacks.onSave).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[role="status"]')?.textContent).toContain('正在保存面试资料');
+      expect(button('停止准备')).toBeUndefined();
+      expect(button('准备全部答案')?.disabled).toBe(true);
+      expect(callbacks.onClose).not.toHaveBeenCalled();
+      await act(async () => finish());
+      expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+    } finally { await act(async () => finish()); }
+  });
+
   it('saves a no-answer technical question through the panel and preserves it on reopening', async () => {
     vi.stubGlobal('mc', { llmCancel: vi.fn() });
     const file = join(dir, 'save-empty-question.sqlite');

@@ -41,6 +41,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const [answers, setAnswers] = useState<Record<string, InterviewBankAnswer>>(library.answers ?? {});
   const preparing = useRef(false);
   const preparationId = useRef('');
+  const checkpointingAnswer = useRef(false);
   useEffect(() => () => { preparing.current = false; if (preparationId.current) window.mc.llmCancel(preparationId.current); }, []);
   const materialKey = bankMaterialKey(draft.resumeText, draft.jdText, info);
   const generalKey = generalBankKey(draft.resumeText, info);
@@ -140,18 +141,35 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           setMessage(zh ? `正在准备 ${completed + 1} / ${questions.length}` : `Preparing ${completed + 1} / ${questions.length}`);
           const answer = await window.mc.prepareBankAnswer({ requestId: preparationId.current, question,
             resume: draft.resumeText, jd: draft.jdText, personalInfo: info });
+          preparationId.current = '';
           if (!preparing.current) break;
-          next[question] = answer;
+          // A resolved answer is not yet durable. A stop during this write
+          // prevents further questions, but must wait for the write result.
+          checkpointingAnswer.current = true;
           await onSave({ mode: 'prepare', questions: [question], answers: { [question]: answer } });
+          checkpointingAnswer.current = false;
+          next[question] = answer;
           setAnswers({ ...next });
+          if (!preparing.current) setMessage(zh ? '已停止，已成功保存的答案保留。' : 'Stopped. Successfully saved answers are kept.');
         }
         completed++;
       }
       if (preparing.current) setMessage(zh ? `已准备 ${completed} 道答案。可展开核对，点击“保存并用于本场”后自动匹配。` : `Prepared ${completed} answers. Review, then save and use for this session.`);
-    } catch (e) { if (preparing.current) setMessage((e as Error).message); }
-    finally { preparing.current = false; preparationId.current = ''; setBusy(false); }
+    } catch (e) {
+      if (checkpointingAnswer.current) {
+        setMessage((zh ? '保存已完成答案失败：' : 'Could not save completed answer: ') + (e as Error).message);
+      } else if (preparing.current) setMessage((e as Error).message);
+    }
+    finally { preparing.current = false; checkpointingAnswer.current = false; preparationId.current = ''; setBusy(false); }
   };
-  const stopPreparation = () => { preparing.current = false; if (preparationId.current) window.mc.llmCancel(preparationId.current); setMessage(zh ? '已停止，已完成的答案已保存。' : 'Stopped. Completed answers are saved.'); };
+  const stopPreparation = () => {
+    if (!preparing.current) return;
+    preparing.current = false;
+    if (preparationId.current) window.mc.llmCancel(preparationId.current);
+    setMessage(checkpointingAnswer.current
+      ? (zh ? '已请求停止，等待当前答案的保存结果。' : 'Stop requested. Waiting for the current answer to finish saving.')
+      : (zh ? '已停止，已成功保存的答案保留。' : 'Stopped. Successfully saved answers are kept.'));
+  };
   const useSession = (s: StoredSession) => {
     const resumeText = s.resumeText ?? s.kbText ?? '';
     const jdText = s.jdText ?? '';
@@ -214,7 +232,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         {!questionsOnly && <>
         <p className="settings-hint">{zh ? '所有已保存问答自动参与匹配，无需选用。开启持续答后，命中题库直接显示答案；未命中则生成新答案。' : 'All saved answers are matched automatically. Enable continuous answers to reuse matches; other questions generate normally.'}</p>
         <p className="settings-hint">{zh ? '内置专业知识自动参考。可在面试前准备个人答案；更换 JD 后，标记为“需重新准备”的答案可重新准备。' : 'Technical references are used automatically. Optionally prepare personal answers before the interview and refresh outdated ones after changing the JD.'}</p>
-        <div className="library-actions"><button className="btn btn-sm" disabled={busy || !questions.length} onClick={() => void prepareAll()}>{zh ? '准备全部答案' : 'Prepare all answers'}</button>{busy && <button className="btn btn-sm" onClick={stopPreparation}>{zh ? '停止准备' : 'Stop preparation'}</button>}</div>
+        <div className="library-actions"><button className="btn btn-sm" disabled={busy || !questions.length} onClick={() => void prepareAll()}>{zh ? '准备全部答案' : 'Prepare all answers'}</button>{busy && !saving && preparing.current && <button className="btn btn-sm" onClick={stopPreparation}>{zh ? '停止准备' : 'Stop preparation'}</button>}</div>
         </>}
         <div className="library-actions">
           <button type="button" className="btn btn-sm" aria-pressed={questionsOnly} disabled={busy}
