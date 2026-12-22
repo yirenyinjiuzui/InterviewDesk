@@ -569,7 +569,15 @@ function bootstrap(): void {
       app.quit();
       return;
     }
-    interviewLibrary = new InterviewLibraryStore(join(app.getPath('userData'), 'interview-library.sqlite'), history.sessions);
+    const libraryPath = join(app.getPath('userData'), 'interview-library.sqlite');
+    try {
+      interviewLibrary = new InterviewLibraryStore(libraryPath, history.sessions);
+    } catch (error) {
+      const hint = osLang === 'zh' ? '请备份并核对题库文件后重新启动。' : 'Back up and review the library file, then restart.';
+      dialog.showErrorBox('MeetingCopilot', `${(error as Error).message}\n\n${libraryPath}\n${hint}`);
+      app.quit();
+      return;
+    }
 
     // Electron's `audio: loopback` display-media source is Windows-only.
     // macOS/Linux use a selectable ordinary input in the renderer instead.
