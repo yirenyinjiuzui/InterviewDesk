@@ -159,3 +159,63 @@ it.each([
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+it.each(['same text', 'trailing space'] as const)('flags colliding question slots (%s) whose answers cannot survive a save', (mode) => {
+  const dir = mkdtempSync(join(tmpdir(), 'meeting-backup-collision-'));
+  const file = join(dir, 'fictional.sqlite');
+  const scratch = join(dir, 'scratch');
+  mkdirSync(scratch);
+  try {
+    const key = alpha.materialKey;
+    const one = 'Synthetic first wording';
+    const two = 'Synthetic second wording';
+    const original = new InterviewLibraryStore(file);
+    try {
+      original.save({ ...original.get(), questions: [question], answers: { [question]: {english: one, chinese: '虚构甲', materialKey: key} } });
+    } finally { original.close(); }
+    const database = new DatabaseSync(file);
+    try {
+      database.prepare('INSERT INTO questions (position, text, english, chinese, material_key) VALUES (?, ?, ?, ?, ?)').run(
+        1, mode === 'trailing space' ? question + ' ' : question, two, '虚构乙', key);
+      expect(database.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check', 'ok');
+      expect(database.prepare('SELECT COUNT(*) AS count FROM questions').get()).toHaveProperty('count', 2);
+    } finally { database.close(); }
+    const sourceBytes = readFileSync(file);
+    // Exercise the actual product's ordinary save in an independent copy,
+    // demonstrating why a readable SQLite layout alone cannot certify recovery.
+    const trial = join(dir, 'restore-trial.sqlite');
+    copyFileSync(file, trial);
+    const reopened = new InterviewLibraryStore(trial);
+    try { reopened.save(reopened.get()); } finally { reopened.close(); }
+    const after = new DatabaseSync(trial, {readOnly: true});
+    try {
+      expect(after.prepare('SELECT COUNT(*) AS count FROM questions').get()).toHaveProperty('count', 1);
+      const remaining = after.prepare('SELECT english FROM questions UNION SELECT english FROM answer_history').all().map(row => row.english);
+      expect(remaining.filter(answer => answer === one || answer === two)).toHaveLength(1);
+    } finally { after.close(); }
+    const check = spawnSync(process.execPath, [cli, file], {encoding: 'utf-8', env: {...process.env, TMPDIR:scratch, TEMP:scratch, TMP:scratch}, timeout:15000});
+    expect(check.error).toBeUndefined();
+    expect(readFileSync(file)).toEqual(sourceBytes);
+    expect(readdirSync(scratch)).toEqual([]);
+    expect(check.stdout + check.stderr).not.toMatch(/secret-fictional|Synthetic first|Synthetic second|fictional\.sqlite/);
+    expect(check.status).toBe(1);
+    expect(check.stderr).toMatch(/题目重复|题目冲突/);
+  } finally { rmSync(dir, {recursive:true, force:true}); }
+});
+
+it('does not confuse distinct case-sensitive questions in a valid backup', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'meeting-backup-distinct-'));
+  const file = join(dir, 'fictional.sqlite');
+  try {
+    const questions = ['Synthetic A', 'Synthetic a'];
+    const store = new InterviewLibraryStore(file);
+    try {
+      store.save({...store.get(), questions, answers:{[questions[0]]:alpha,[questions[1]]:beta}});
+    } finally { store.close(); }
+    const bytes = readFileSync(file);
+    const result = spawnSync(process.execPath, [cli, file], {encoding:'utf-8', timeout:15000});
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('题目 2；当前答案记录 2');
+    expect(readFileSync(file)).toEqual(bytes);
+  } finally { rmSync(dir, {recursive:true, force:true}); }
+});
