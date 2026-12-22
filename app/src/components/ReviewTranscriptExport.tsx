@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { StoredSession } from '../../shared/protocol';
 import { useT } from '../i18n';
+import { beginReviewCopy, useReviewClipboard } from './reviewClipboard';
 
 /** Display-only fixed offset; stored timestamps remain UTC epoch milliseconds. */
 export function formatReviewTime(endTs: unknown, zh: boolean, utcPlus8 = false): string {
@@ -27,27 +28,31 @@ export function formatReviewTranscript(session: StoredSession, zh: boolean, visi
 
 export function ReviewTranscriptExport({ session, recording, visibleOnly = false, utcPlus8 = false, selectedOnly = false }: { session: StoredSession; recording: boolean; visibleOnly?: boolean; utcPlus8?: boolean; selectedOnly?: boolean }) {
   const { uiLang } = useT(), zh = uiLang === 'zh';
-  const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState(false);
+  const clipboard = useReviewClipboard();
+  const [notice, setNotice] = useState<{ attempt: number; message: string } | null>(null);
   const revision = useRef(0);
   const scope = useMemo(() => ({}), [session.id, session.name, session.segments, recording, visibleOnly, utcPlus8, selectedOnly, zh]);
-  const [failedScope, setFailedScope] = useState<object | null>(null);
+  const [failedScope, setFailedScope] = useState<{ scope: object; attempt: number } | null>(null);
   const [manual, setManual] = useState<{ scope: object; text: string } | null>(null);
   const manualId = useId();
-  const canShowManual = !recording && !busy && failedScope === scope;
-  const manualText = !recording && manual?.scope === scope ? manual.text : '';
+  const canShowManual = !recording && !clipboard.busy && failedScope?.scope === scope && failedScope.attempt === clipboard.attempt;
+  const manualText = canShowManual && manual?.scope === scope ? manual.text : '';
   useEffect(() => {
-    setNotice('');
+    setNotice(null);
     setFailedScope(null);
     setManual(null);
     // A copy verification applies only to the unchanged stopped transcript.
     return () => { revision.current++; };
   }, [scope]);
   const copy = async () => {
-    if (recording || busy || !session.segments?.length) return;
+    if (recording || !session.segments?.length) return;
+    const operation = beginReviewCopy();
+    if (!operation) return;
     const copiedRevision = revision.current;
-    const report = (message: string) => { if (revision.current === copiedRevision) setNotice(message); };
-    setNotice(''); setBusy(true); setFailedScope(null); setManual(null);
+    const report = (message: string) => {
+      if (revision.current === copiedRevision) setNotice({ attempt: operation.attempt, message });
+    };
+    setNotice(null); setFailedScope(null); setManual(null);
     let content: string | undefined;
     try {
       content = formatReviewTranscript(session, zh, visibleOnly, utcPlus8, selectedOnly);
@@ -61,14 +66,14 @@ export function ReviewTranscriptExport({ session, recording, visibleOnly = false
       try {
         verified = normalize(await navigator.clipboard.readText()) === normalize(content);
       } catch { /* Reading may fail if another application holds the clipboard. */ }
-      if (!verified && revision.current === copiedRevision) setFailedScope(scope);
+      if (!verified && revision.current === copiedRevision) setFailedScope({ scope, attempt: operation.attempt });
       report(verified
         ? (selectedOnly ? (zh ? '已复制已选原文，请仅在获准的地方粘贴。' : 'Selected excerpt copied. Paste only where authorized.') : visibleOnly ? (zh ? '已复制当前显示的原文，请仅在获准的地方粘贴。' : 'Visible excerpt copied. Paste only where authorized.') : (zh ? '已复制本场转录原文，请仅在获准的地方粘贴。' : 'Transcript copied. Paste only where authorized.'))
         : (zh ? '未能确认复制成功，请勿粘贴旧内容。关闭占用剪贴板的程序后重试。' : 'Copy could not be verified. Do not paste old content; release the clipboard and retry.'));
     } catch {
-      if (content !== undefined && revision.current === copiedRevision) setFailedScope(scope);
+      if (content !== undefined && revision.current === copiedRevision) setFailedScope({ scope, attempt: operation.attempt });
       report(zh ? '未能复制，请核对转录内容及剪贴板权限后重试。' : 'Copy failed. Check transcript data and clipboard permission, then retry.');
-    } finally { setBusy(false); }
+    } finally { operation.finish(); }
   };
   const showManual = () => {
     if (!canShowManual) return;
@@ -76,10 +81,10 @@ export function ReviewTranscriptExport({ session, recording, visibleOnly = false
     setManual({ scope, text: formatReviewTranscript(session, zh, visibleOnly, utcPlus8, selectedOnly) });
   };
   return <div>
-    <button className="btn" disabled={recording || busy || !session.segments?.length}
-      title={selectedOnly ? (zh ? '仅复制已选原文' : 'Copy only selected original segments') : visibleOnly ? (zh ? '仅复制当前显示的本场转录，不含隐藏或未展开段落' : 'Copy only visible transcript segments, not hidden or unrevealed segments') : (zh ? '停止录音后，仅复制本场已保存的转录原文，用于复盘' : 'After stopping recording, copy this session’s saved transcript for review')}
+    <button className="btn" disabled={recording || clipboard.busy || !session.segments?.length}
+      title={clipboard.busy ? (zh ? '正在复制复盘内容，请稍后再试。' : 'A review copy is in progress. Try again when it finishes.') : selectedOnly ? (zh ? '仅复制已选原文' : 'Copy only selected original segments') : visibleOnly ? (zh ? '仅复制当前显示的本场转录，不含隐藏或未展开段落' : 'Copy only visible transcript segments, not hidden or unrevealed segments') : (zh ? '停止录音后，仅复制本场已保存的转录原文，用于复盘' : 'After stopping recording, copy this session’s saved transcript for review')}
       onClick={() => void copy()}>{selectedOnly ? (zh ? `复制已选 ${session.segments?.length ?? 0} 段原文` : `Copy ${session.segments?.length ?? 0} selected segments`) : visibleOnly ? (zh ? `复制当前显示的 ${session.segments?.length ?? 0} 段原文` : `Copy ${session.segments?.length ?? 0} visible segments`) : (zh ? '复盘：复制转录' : 'Review: copy transcript')}</button>
-    {!recording && notice && <span role="status" className="settings-hint">{notice}</span>}
+    {!recording && notice?.attempt === clipboard.attempt && <span role="status" className="settings-hint">{notice.message}</span>}
     {canShowManual && <div>
       <button type="button" className="btn btn-sm" aria-expanded={Boolean(manualText)} onClick={showManual}>
         {manualText ? (zh ? '隐藏原文纯文本' : 'Hide plain transcript') : (zh ? '查看原文纯文本' : 'View plain transcript')}
