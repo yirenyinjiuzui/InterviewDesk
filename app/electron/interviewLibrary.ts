@@ -7,27 +7,52 @@ import { DEFAULT_INTERVIEW_QUESTIONS, questionIdentityIssue } from '../shared/in
 /** Local-only database. Sessions and encrypted API settings remain in their existing files. */
 export class InterviewLibraryStore {
   private db: DatabaseSync;
+  private initialized = false;
   constructor(file: string, sessions: StoredSession[] = []) {
     mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
-    this.db.exec('CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), resume_name TEXT NOT NULL, resume_text TEXT NOT NULL, resume_source TEXT NOT NULL); CREATE TABLE IF NOT EXISTS questions (position INTEGER PRIMARY KEY, text TEXT NOT NULL);');
-    this.db.exec('CREATE TABLE IF NOT EXISTS answer_history (question TEXT NOT NULL, material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL, PRIMARY KEY(question, material_key))');
-    const columns = this.db.prepare('PRAGMA table_info(profile)').all().map((row) => row.name);
-    for (const column of ['jd_name', 'jd_text', 'jd_source']) {
-      if (!columns.includes(column)) this.db.exec(`ALTER TABLE profile ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
-    }
-    const questionColumns = this.db.prepare('PRAGMA table_info(questions)').all().map((row) => row.name);
-    for (const column of ['english', 'chinese', 'material_key']) {
-      if (!questionColumns.includes(column)) this.db.exec(`ALTER TABLE questions ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
-    }
-    if (!this.db.prepare('SELECT id FROM profile WHERE id=1').get()) {
-      const source = sessions.filter((s) => (s.workspace ?? 'interview') === 'interview' && (s.resumeText ?? s.kbText)?.trim()).sort((a, b) => b.createdAt - a.createdAt)[0];
-      this.save({ resumeName: source?.resumeName || source?.kbName || '',
-        resumeText: source?.resumeText || source?.kbText || '',
-        resumeSource: source?.name ?? '',
-        questions: [...DEFAULT_INTERVIEW_QUESTIONS] });
+    try {
+      // Check before schema creation/migration. Missing profile is only a
+      // fresh database when no existing material or answers would be lost.
+      this.assertNoPartialInitialization();
+      this.db.exec('CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), resume_name TEXT NOT NULL, resume_text TEXT NOT NULL, resume_source TEXT NOT NULL); CREATE TABLE IF NOT EXISTS questions (position INTEGER PRIMARY KEY, text TEXT NOT NULL);');
+      this.db.exec('CREATE TABLE IF NOT EXISTS answer_history (question TEXT NOT NULL, material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL, PRIMARY KEY(question, material_key))');
+      const columns = this.db.prepare('PRAGMA table_info(profile)').all().map((row) => row.name);
+      for (const column of ['jd_name', 'jd_text', 'jd_source']) {
+        if (!columns.includes(column)) this.db.exec(`ALTER TABLE profile ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+      }
+      const questionColumns = this.db.prepare('PRAGMA table_info(questions)').all().map((row) => row.name);
+      for (const column of ['english', 'chinese', 'material_key']) {
+        if (!questionColumns.includes(column)) this.db.exec(`ALTER TABLE questions ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+      }
+      if (!this.db.prepare('SELECT id FROM profile WHERE id=1').get()) {
+        const source = sessions.filter((s) => (s.workspace ?? 'interview') === 'interview' && (s.resumeText ?? s.kbText)?.trim()).sort((a, b) => b.createdAt - a.createdAt)[0];
+        this.save({ resumeName: source?.resumeName || source?.kbName || '',
+          resumeText: source?.resumeText || source?.kbText || '',
+          resumeSource: source?.name ?? '',
+          questions: [...DEFAULT_INTERVIEW_QUESTIONS] });
+      }
+      this.initialized = true;
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
   }
+
+  private missingProfile(): Error {
+    return new Error('题库资料记录缺失，已暂停打开或保存以保留原题目和历史答案。请备份后核对。 / Missing library profile; opening or saving is refused to preserve questions and answer history. Back up and review.');
+  }
+
+  private assertNoPartialInitialization(): void {
+    const tables = new Set(this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => row.name));
+    if (tables.has('profile') && this.db.prepare('SELECT id FROM profile WHERE id=1').get()) return;
+    // Only these static table names are used. A genuinely empty or new
+    // database remains eligible for its normal one-time initialization.
+    for (const table of ['profile', 'questions', 'answer_history']) {
+      if (tables.has(table) && this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) throw this.missingProfile();
+    }
+  }
+
   get(): InterviewLibrary {
     const row = this.db.prepare('SELECT resume_name, resume_text, resume_source, jd_name, jd_text, jd_source FROM profile WHERE id=1').get()!;
     const questions = this.db.prepare('SELECT text, english, chinese, material_key FROM questions ORDER BY position').all();
@@ -47,7 +72,12 @@ export class InterviewLibraryStore {
     const profile = !preparing && 'resumeName' in value ? value : undefined;
     if (profile && [profile.resumeName, profile.resumeText, profile.resumeSource].some((v) => typeof v !== 'string')) throw new Error('Invalid interview library');
     if (profile && [profile.jdName, profile.jdText, profile.jdSource].some((v) => v !== undefined && typeof v !== 'string')) throw new Error('Invalid job material');
-    const existing = this.db.prepare('SELECT id FROM profile WHERE id=1').get() ? this.get() : undefined;
+    const hasProfile = !!this.db.prepare('SELECT id FROM profile WHERE id=1').get();
+    // A live store must not reinitialize after an external deletion, nor
+    // commit a question-list rewrite and only then fail when reading back.
+    if (!hasProfile && this.initialized) throw this.missingProfile();
+    if (!hasProfile) this.assertNoPartialInitialization();
+    const existing = hasProfile ? this.get() : undefined;
     if (existing && questionIdentityIssue(existing.questions)) {
       throw new Error('题目原始标识异常，已拒绝保存以保留原题库和历史答案。请备份后核对。 / Unsafe question identity; saving refused to preserve the original library and answer history. Back up and review.');
     }
@@ -63,6 +93,11 @@ export class InterviewLibraryStore {
     const answers = preparing ? { ...existing?.answers, ...Object.fromEntries(completed.map((q) => [q, supplied[q]])) } : supplied;
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      // Recheck after acquiring the write lock, before replacing any rows.
+      if (!this.db.prepare('SELECT id FROM profile WHERE id=1').get()) {
+        if (this.initialized) throw this.missingProfile();
+        this.assertNoPartialInitialization();
+      }
       if (profile) {
         const resumeOnly = [profile.jdName, profile.jdText, profile.jdSource].every((v) => v === undefined);
         if (resumeOnly) {
