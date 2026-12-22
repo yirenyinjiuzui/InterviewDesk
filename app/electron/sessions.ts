@@ -21,6 +21,23 @@ function recordList(value: unknown, textFields: readonly string[]): boolean {
   });
 }
 
+/** Pinned scripts are removed or collapsed by ID within an interview.
+ * A duplicate or missing identifier makes an otherwise readable backup unsafe
+ * to edit: a single Remove action can delete several copies. Preserve the
+ * original archive instead of inventing or merging identifiers on restore. */
+function validScripts(value: unknown, checkIdentity: boolean): boolean {
+  if (value == null) return true;
+  if (!recordList(value, scriptTextFields)) return false;
+  if (!checkIdentity) return true;
+  const ids = new Set<string>();
+  return (value as Record<string, unknown>[]).every(script => {
+    const id = script.id;
+    if (typeof id !== 'string' || !id.trim() || ids.has(id)) return false;
+    ids.add(id);
+    return true;
+  });
+}
+
 /** Transcript text is required to review the original record. Optional
  * legacy timing/speaker metadata can be absent; do not coerce damaged text. */
 function validTranscript(value: unknown): boolean {
@@ -82,7 +99,7 @@ function validSessionList(sessions: unknown): sessions is SessionsFile['sessions
     if (!s || typeof s.id !== 'string' || !s.id.trim() || ids.has(s.id) ||
       typeof s.name !== 'string' || typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt) ||
       !recordList(s.turns, turnTextFields) || !validTranscript(s.segments) ||
-      (s.scripts != null && !recordList(s.scripts, scriptTextFields)) || !validPersonalInfo(s.personalInfo) || !validMaterialSources(s.materialSources) ||
+      !validScripts(s.scripts, s.workspace !== 'written') || !validPersonalInfo(s.personalInfo) || !validMaterialSources(s.materialSources) ||
       (s.reviewNote != null && typeof s.reviewNote !== 'string') ||
       materialFields.some((key) => s[key] != null && typeof s[key] !== 'string')) return false;
     // Unknown workspace values hide the session from both history selectors.
