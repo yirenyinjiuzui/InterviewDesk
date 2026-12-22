@@ -75,6 +75,16 @@ it.each([
   expect(readFileSync(file)).toEqual(bytes);
 });
 
+it('rejects a duplicate pinned-script ID without exposing contents or editing the backup', () => {
+  const bytes = Buffer.from(JSON.stringify({ sessions: [{ id: 'A', name: 'Synthetic', createdAt: 1, turns: [],
+    scripts: [{ id: 'DUPLICATE', title: 'PRIVATE-FIRST', text: 'Fictional first' },
+      { id: 'DUPLICATE', title: 'PRIVATE-SECOND', text: 'Fictional second' }] }], currentId: 'A' }));
+  writeFileSync(file, bytes);
+  expect(checkHistoryBackup([file])).toMatchObject({ exitCode: 1, message: expect.stringContaining('Original file unchanged') });
+  expect(checkHistoryBackup([file]).message).not.toMatch(/PRIVATE|DUPLICATE/);
+  expect(readFileSync(file)).toEqual(bytes);
+});
+
 it('preserves readable legacy turns and refuses to write damaged text over them', () => {
   const history = {
     sessions: [{ id: 'A', name: 'Synthetic history', createdAt: 1, turns: [{ id: 'legacy' }, { id: 'readable', text: '虚构原文' }],
