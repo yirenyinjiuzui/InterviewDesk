@@ -294,6 +294,38 @@ it.each([
 });
 
 it.each([
+  [{ id: 'same', title: 'First', text: 'Fictional first' }, { id: 'same', title: 'Second', text: 'Fictional second' }],
+  [{ title: 'Missing ID', text: 'Fictional script' }],
+  [{ id: ' ', title: 'Blank ID', text: 'Fictional script' }],
+  [{ id: 123, title: 'Numeric ID', text: 'Fictional script' }],
+].map(scripts => ({ scripts })))('protects an interview archive whose pinned-script identity is ambiguous (%j)', ({ scripts }) => {
+  const good = { sessions: [{ id: 'A', name: 'Synthetic A', createdAt: 1, turns: [],
+    scripts: [{ id: 'valid', title: 'First', text: 'Fictional existing script' }] }], currentId: 'A' };
+  const damaged = { ...good, sessions: [{ ...good.sessions[0], scripts }] };
+  const raw = Buffer.from(JSON.stringify(damaged));
+  writeFileSync(file, raw);
+  const store = new SessionStore(file);
+  expect(() => store.load()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file)).toEqual(raw);
+  const valid = Buffer.from(JSON.stringify(good));
+  writeFileSync(file, valid);
+  expect(store.load()).toEqual(good);
+  expect(() => store.save(damaged as typeof good)).toThrow(/save refused/i);
+  expect(readFileSync(file)).toEqual(valid);
+});
+
+it('does not apply interview pinned-script identity rules to existing written-session data', () => {
+  const history = { sessions: [{ id: 'W', name: 'Synthetic written', createdAt: 1, workspace: 'written' as const,
+    turns: [], scripts: [{ id: 'same', title: 'First', text: 'Fictional first' }, { id: 'same', title: 'Second', text: 'Fictional second' }] }], currentId: 'W' };
+  writeFileSync(file, JSON.stringify(history));
+  const store = new SessionStore(file);
+  expect(store.load()).toEqual(history);
+  store.save(history);
+  expect(new SessionStore(file).load()).toEqual(history);
+});
+
+it.each([
   { personalInfo: 'not a record' },
   { personalInfo: [] },
   { personalInfo: { education: { confirmed: 123, pending: '' } } },
