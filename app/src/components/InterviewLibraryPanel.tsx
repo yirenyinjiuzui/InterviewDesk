@@ -66,6 +66,13 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     (questionFilter === 'all' || status === questionFilter) &&
     question.toLowerCase().includes(search.trim().toLowerCase()));
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const saveInProgress = useRef(false);
+  const requestClose = () => {
+    // An explicit save may still fail. Keep its editable draft and error
+    // visible until both writes resolve, including native dialog cancellation.
+    if (!saveInProgress.current) onClose();
+  };
   const [message, setMessage] = useState('');
   const materialRevision = useRef({ resume: 0, jd: 0 });
   const editMaterial = (slot: 'resume' | 'jd', fields: Partial<typeof draft>) => {
@@ -88,10 +95,13 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     }
   };
   const save = async () => {
+    if (saveInProgress.current) return;
+    saveInProgress.current = true;
+    setSaving(true);
     // Saving confirms the displayed draft, not a file still being parsed.
     materialRevision.current.resume++;
     materialRevision.current.jd++;
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(zh ? '正在保存面试资料，请稍候。' : 'Saving interview materials. Please wait.');
     try {
       const savedAnswers = { ...answers };
       for (const question of questions) {
@@ -113,7 +123,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       onClose();
     }
     catch (e) { setMessage((e as Error).message); }
-    finally { setBusy(false); }
+    finally { saveInProgress.current = false; setSaving(false); setBusy(false); }
   };
   const editAnswer = (question: string, field: 'english' | 'chinese', text: string) => setAnswers((old) => ({ ...old,
     [question]: { english: currentAnswer(question, old)?.english ?? '', chinese: currentAnswer(question, old)?.chinese ?? '', [field]: text, materialKey } }));
@@ -164,9 +174,9 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         ? (zh ? '已导入简历，原 JD 保留。' : 'Resume imported. The existing job description was kept.')
         : (zh ? '已导入 JD，原简历保留。' : 'Job description imported. The existing resume was kept.'));
   };
-  return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '面试资料' : 'Interview materials'} onCancel={(e) => { e.preventDefault(); onClose(); }}>
+  return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '面试资料' : 'Interview materials'} onCancel={(e) => { e.preventDefault(); requestClose(); }}>
     <section className="settings library-panel">
-      <div className="material-panel-head"><h2>{zh ? '面试资料' : 'Interview materials'}</h2><button className="btn btn-sm" onClick={onClose}>{zh ? '关闭' : 'Close'}</button></div>
+      <div className="material-panel-head"><h2>{zh ? '面试资料' : 'Interview materials'}</h2><button className="btn btn-sm" disabled={saving} onClick={requestClose}>{zh ? '关闭' : 'Close'}</button></div>
       <div className="material-tabs">{[['materials', zh ? '简历与岗位' : 'Resume & job'], ['questions', zh ? '题库' : 'Questions']].map(([id, label]) => <button key={id} className={`btn btn-sm ${tab === id ? 'btn-on' : ''}`} onClick={() => { setTab(id); setQuestionsOnly(false); }}>{label}</button>)}</div>
       <fieldset disabled={busy} className="library-material-fields" hidden={tab !== 'materials'}>
         <p className="settings-hint">{zh ? '简历可用于本场和以后的新面试。岗位 JD 仅用于本场，新建面试时可粘贴或导入新的 JD。' : 'The resume applies to this and future interviews. Paste or import a separate job description for each session.'}</p>
