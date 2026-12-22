@@ -75,6 +75,43 @@ describe('Interview materials import retry', () => {
     expect(callbacks.onApply).not.toHaveBeenCalled();
   });
 
+  it.each(['edit-jd', 'retry-jd', 'edit-resume', 'select-session'] as const)(
+    'does not let a delayed import override a newer decision (%s)', async (action) => {
+      let resolveOld!: (result: {name: string; text: string}) => void;
+      const pickKnowledge = vi.fn().mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
+        .mockResolvedValueOnce({name: 'new.txt', text: 'New fictional JD'});
+      vi.stubGlobal('mc', { pickKnowledge, llmCancel: vi.fn() });
+      const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+      await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel
+        library={{ resumeName: 'cv.txt', resumeText: 'Old CV', resumeSource: '', questions: [] }}
+        current={{id: 'A', name: 'Fictional A', createdAt: 1, turns: [], jdText: 'Old JD'}}
+        sessions={[{id: 'B', name: 'Fictional B', createdAt: 2, turns: [], jdText: 'Copied fictional JD'}]}
+        hasLegacyFile={false} {...callbacks}
+      /></I18nProvider>));
+      const click = async () => act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '导入 JD')!.click());
+      const field = (slot: string) => container.querySelector<HTMLTextAreaElement>(`[data-library="${slot}"]`)!;
+      const edit = (slot: string, value: string) => act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(slot), value);
+        field(slot).dispatchEvent(new Event('input', {bubbles: true}));
+      });
+      await click();
+      if (action === 'edit-jd') await edit('jd', 'Typed fictional JD');
+      if (action === 'retry-jd') await click();
+      if (action === 'edit-resume') await edit('resume', 'Typed fictional CV');
+      if (action === 'select-session') await act(async () => {
+        const picker = container.querySelector<HTMLSelectElement>('.session-select')!;
+        picker.value = 'B'; picker.dispatchEvent(new Event('change', {bubbles: true}));
+      });
+      await act(async () => resolveOld({name: 'delayed.txt', text: 'Delayed fictional JD'}));
+      expect(field('jd').value).toBe({
+        'edit-jd': 'Typed fictional JD', 'retry-jd': 'New fictional JD',
+        'edit-resume': 'Delayed fictional JD', 'select-session': 'Copied fictional JD',
+      }[action]);
+      if (action === 'edit-resume') expect(field('resume').value).toBe('Typed fictional CV');
+      expect(callbacks.onApply).not.toHaveBeenCalled();
+      expect(callbacks.onSave).not.toHaveBeenCalled();
+    });
+
   it('filters preparation status and search without saving or changing the question bank', async () => {
     const current = { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], resumeText: 'Fictional resume', jdText: 'Fictional role' };
     const key = bankMaterialKey(current.resumeText, current.jdText);
