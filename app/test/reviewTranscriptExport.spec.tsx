@@ -153,3 +153,44 @@ it('shows an opt-in clipboard fallback for only the explicitly selected stopped 
     Reflect.deleteProperty(navigator, 'clipboard');
   }
 });
+
+it('serializes explicit transcript copies across simultaneously mounted review controls', async () => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  const other = { ...session, id: 'synthetic-b', name: 'Synthetic Review B', segments: [
+    { id: 3, text: 'B ONLY', startTs: 0, endTs: 1000 },
+  ] };
+  const oldClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const aText = formatReviewTranscript(session, false), bText = formatReviewTranscript(other, false);
+  let finishA!: () => void;
+  let value = 'OLD CLIPBOARD';
+  const writeText = vi.fn((text: string) => text === aText
+    ? new Promise<void>(resolve => { finishA = () => { value = text; resolve(); }; })
+    : Promise.resolve().then(() => { value = text; }));
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText, readText: async () => value } });
+  try {
+    await act(async () => root.render(<I18nProvider lang="en"><section id="a"><ReviewTranscriptExport session={session} recording={false}/></section><section id="b"><ReviewTranscriptExport session={other} recording={false}/></section></I18nProvider>));
+    const a = container.querySelector<HTMLButtonElement>('#a button')!, b = container.querySelector<HTMLButtonElement>('#b button')!;
+    await act(async () => a.click());
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(b.disabled).toBe(true);
+    await act(async () => b.click());
+    expect(writeText).toHaveBeenCalledTimes(1);
+    await act(async () => finishA());
+    expect(b.disabled).toBe(false);
+    expect(container.querySelector('#a [role="status"]')?.textContent).toContain('Transcript copied.');
+    await act(async () => b.click());
+    expect(writeText).toHaveBeenLastCalledWith(bText);
+    expect(value).toBe(bText);
+    // The verified status for the old clipboard must not remain alongside B.
+    expect(container.querySelector('#a [role="status"]')).toBeNull();
+    expect(container.querySelector('#b [role="status"]')?.textContent).toContain('Transcript copied.');
+  } finally {
+    if (finishA) await act(async () => finishA());
+    await act(async () => root.unmount()); container.remove();
+    if (oldClipboard) Object.defineProperty(navigator, 'clipboard', oldClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});

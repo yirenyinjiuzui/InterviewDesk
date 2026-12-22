@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { I18nProvider } from '../src/i18n';
 import { ReviewHistory } from '../src/components/ReviewHistory';
+import { ReviewTranscriptExport, formatReviewTranscript } from '../src/components/ReviewTranscriptExport';
 import type { StoredSession } from '../shared/protocol';
 
 const session = (id: string, name: string, createdAt: number, text: string): StoredSession => ({
@@ -204,6 +205,71 @@ it('exposes dates for two identically named review buttons without exposing note
     element.remove();
     if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal);
     else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('does not let an older pending saved-note clipboard write overwrite a newer selected session', async () => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const oldShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  const oldClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const node = document.createElement('div'); document.body.append(node);
+  const root = createRoot(node);
+  const a = { ...session('a', 'Fictional A', 100, 'A transcript'), reviewNote: 'Fictional A note' };
+  const b = { ...session('b', 'Fictional B', 200, 'B transcript'), reviewNote: 'Fictional B note' };
+  let value = 'OLD CLIPBOARD';
+  let finishA!: (fail?: boolean) => void;
+  const writeText = vi.fn((text: string) => text === a.reviewNote
+    ? new Promise<void>((resolve, reject) => { finishA = (fail = false) => {
+        if (fail) reject(new Error('synthetic denied')); else { value = text; resolve(); }
+      }; })
+    : Promise.resolve().then(() => { value = text; }));
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText, readText: async () => value } });
+  const button = (text: string) => [...node.querySelectorAll('button')].find(b => b.textContent === text)!;
+  const click = (text: string) => act(async () => button(text).click());
+  try {
+    await act(async () => root.render(<I18nProvider lang="en"><ReviewHistory sessions={[a, b]} recording={false}/>
+      <ReviewTranscriptExport session={b} recording={false}/></I18nProvider>));
+    await click('Review: find history');
+    await click('Fictional A'); await click('Copy saved notes');
+    expect(writeText).toHaveBeenCalledTimes(1);
+    await click('Fictional B');
+    // A's write is still in flight even though its component unmounted.
+    // B cannot start copying until A settles; no stale success for B.
+    const bCopy = button('Copy saved notes');
+    expect(bCopy.disabled).toBe(true);
+    expect(button('Review: copy transcript').disabled).toBe(true);
+    await click('Review: copy transcript');
+    await click('Copy saved notes');
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(node.textContent).not.toContain('This session’s saved notes were copied.');
+    await act(async () => finishA());
+    expect(bCopy.disabled).toBe(false);
+    await click('Copy saved notes');
+    expect(writeText).toHaveBeenLastCalledWith(b.reviewNote);
+    expect(value).toBe(b.reviewNote);
+    expect(node.textContent).toContain('This session’s saved notes were copied.');
+    await click('Review: copy transcript');
+    expect(value).toBe(formatReviewTranscript(b, false));
+    expect(node.textContent).not.toContain('This session’s saved notes were copied.');
+    // Failure must also release the lock, and closing/reopening the review
+    // window must not make an earlier write start competing again.
+    await click('Fictional A'); await click('Copy saved notes');
+    await click('Close'); await click('Review: find history'); await click('Fictional B');
+    expect(button('Copy saved notes').disabled).toBe(true);
+    await act(async () => finishA(true));
+    expect(button('Copy saved notes').disabled).toBe(false);
+    await click('Copy saved notes');
+    expect(value).toBe(b.reviewNote);
+  } finally {
+    if (finishA) await act(async () => finishA());
+    await act(async () => root.unmount()); node.remove();
+    if (oldShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', oldShow);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    if (oldClipboard) Object.defineProperty(navigator, 'clipboard', oldClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
     vi.unstubAllGlobals();
   }
 });
