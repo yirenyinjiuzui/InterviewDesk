@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { InterviewBankAnswer, InterviewLibrary, InterviewLibraryUpdate, PersonalInfo, PersonalInfoCategory, StoredSession } from '../../shared/protocol';
 import { LEGACY_GLOBAL_SOURCE, questionIdentityIssue } from '../../shared/interviewLibrary';
 import { PERSONAL_INFO_CATEGORIES } from '../../shared/sessionMaterials';
-import { answerForMaterial, bankMaterialKey, generalBankKey, validAnswerLanguages, parseBankAnswer, bankAnswerText } from '../../shared/interviewBank';
+import { answerForMaterial, bankMaterialKey, generalBankKey, validAnswerLanguages, parseBankAnswer, bankAnswerText, wouldTruncateSavedAnswer } from '../../shared/interviewBank';
 import { technicalKnowledge } from '../../shared/technicalKnowledge';
 import { useT } from '../i18n';
 import { formatReviewTime } from './ReviewTranscriptExport';
@@ -115,6 +115,12 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         // A question title is user text, not an implicit dictionary property.
         const answer = Object.hasOwn(answers, question) ? answers[question] : undefined;
         const original = library.answers && Object.hasOwn(library.answers, question) ? library.answers[question] : undefined;
+        // Check before onApply writes the session: a failed bank edit must not
+        // accidentally save the accompanying material changes either.
+        if (answer && wouldTruncateSavedAnswer(library, question, answer)) {
+          throw new Error(zh ? '已保存答案需要完整英文和中文。请补齐缺少的语言后重试，原答案已保留：' + question
+            : 'Complete both English and Chinese before replacing this saved answer. The original was kept: ' + question);
+        }
         if (answer?.english.trim() && answer.chinese.trim() && (answer.english !== original?.english || answer.chinese !== original?.chinese)) {
           savedAnswers[question] = parseBankAnswer(bankAnswerText(answer, 'english'), answer.materialKey);
         }

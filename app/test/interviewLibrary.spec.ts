@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { resolve, join, sep } from 'path';
 import { InterviewLibraryStore } from '../electron/interviewLibrary';
-import { bankMaterialKey, matchBankAnswer } from '../shared/interviewBank';
+import { answerForMaterial, bankMaterialKey, matchBankAnswer } from '../shared/interviewBank';
 import { LEGACY_GLOBAL_SOURCE, withDefaultResume } from '../shared/interviewLibrary';
 import type { StoredSession } from '../shared/protocol';
 const session = (id: string, createdAt: number, resumeText?: string): StoredSession => ({ id, createdAt, name: id, turns: [], resumeText, resumeName: id + '.md' });
@@ -375,3 +375,47 @@ it.each(['ordinary-save', 'checkpoint', 'blank-current', 'identical'] as const)(
     }
   },
 );
+
+
+it.each(['latest', 'history', 'checkpoint'] as const)('protects complete answer from a one-language replacement (%s)', mode => {
+  const {root, dir} = folder();
+  const file = join(dir, 'partial-replacement.sqlite');
+  let store = new InterviewLibraryStore(file);
+  const q = 'Fictional question?';
+  const a = {english:'Original role A answer.', chinese:'原岗位甲答案。', materialKey:'A'};
+  const b = {english:'Original role B answer.', chinese:'原岗位乙答案。', materialKey:'B'};
+  try {
+    for (const answer of mode === 'latest' ? [b, a] : [a, b]) {
+      store.save({questions:[q], answers:{[q]:answer}});
+    }
+    const previous = store.get(), bytes = readFileSync(file);
+    const invalid = {...a, [mode === 'latest' ? 'english' : 'chinese']: ' '};
+    const update = {questions:[q], answers:{[q]:invalid}};
+    expect(() => store.save(mode === 'checkpoint' ? {...update, mode:'prepare'} : update)).toThrow(/完整|bilingual/i);
+    expect(store.get()).toEqual(previous);
+    expect(readFileSync(file)).toEqual(bytes);
+    store.close(); store = new InterviewLibraryStore(file);
+    expect(answerForMaterial(store.get(), q, 'A')).toEqual(a);
+    expect(answerForMaterial(store.get(), q, 'B')).toEqual(b);
+    const corrected = {...a, english:'Corrected role A answer.'};
+    store.save({questions:[q], answers:{[q]:corrected}});
+    expect(answerForMaterial(store.get(), q, 'A')).toEqual(corrected);
+    expect(answerForMaterial(store.get(), q, 'B')).toEqual(b);
+    // A distinct new material's partial draft must not discard either role.
+    const partial = {...a, chinese:'', materialKey:'C'};
+    store.save({questions:[q], answers:{[q]:partial}});
+    expect(answerForMaterial(store.get(), q, 'C')).toEqual(partial);
+    expect(answerForMaterial(store.get(), q, 'A')).toEqual(corrected);
+    expect(answerForMaterial(store.get(), q, 'B')).toEqual(b);
+    // Explicitly clearing both fields retains the existing deletion behavior.
+    // Other material slots must remain independently recoverable.
+    store.save({questions:[q], answers:{[q]:{english:'', chinese:'', materialKey:'A'}}});
+    expect(answerForMaterial(store.get(), q, 'A')).toBeUndefined();
+    expect(answerForMaterial(store.get(), q, 'B')).toEqual(b);
+    expect(answerForMaterial(store.get(), q, 'C')).toEqual(partial);
+  } finally {
+    store.close();
+    if (!resolve(dir).startsWith(root + sep)) throw Error('invalid path');
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
