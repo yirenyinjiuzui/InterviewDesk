@@ -84,6 +84,15 @@ function check(file) {
       const integrity = db.prepare('PRAGMA quick_check(1)').get();
       if (integrity?.quick_check !== 'ok') throw new BackupCheckError('SQLite 结构检查未通过。');
       checkLayout(db);
+      // Match the live library: a declared TEXT column can still contain
+      // BLOB or NULL values. Report only the failure, never user contents.
+      for (const [table, required] of Object.entries(columns)) {
+        const conditions = required.filter(column => column !== 'id' && column !== 'position')
+          .map(column => `typeof(${column}) <> 'text'`);
+        if (db.prepare(`SELECT 1 FROM ${table} WHERE ${conditions.join(' OR ')} LIMIT 1`).get()) {
+          throw new BackupCheckError('题库存储文本异常；请保留原副本并核对，未修改记录。');
+        }
+      }
       // The editable library keys answers by question text, and its real save
       // trims and deduplicates that list. Colliding slots can have distinct
       // stored answers even when SQLite's position primary key is valid.
