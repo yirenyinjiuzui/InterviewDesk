@@ -8,7 +8,9 @@ import { expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { SessionStore } from '../electron/sessions';
 import { SettingsStore, plainCipher } from '../electron/settings';
-import type { SessionsFile } from '../shared/protocol';
+import type { SessionsFile, InterviewLibraryUpdate } from '../shared/protocol';
+import { DatabaseSync } from 'node:sqlite';
+import { InterviewLibraryStore } from '../electron/interviewLibrary';
 
 it('preserves the existing JD copy provenance when importing a resume from two same-name sources', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mc-resume-source-'));
@@ -264,5 +266,102 @@ it.each([
     else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
     vi.unstubAllGlobals();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Current interview JSON and the default resume/question bank use independent
+// stores. If only the latter fails, a generic error leaves the user unable
+// to tell what was actually saved. Exercise the real App callbacks and a
+// real SQLite rollback; the prewarm IPC is an inert mock.
+it.each(['zh', 'en'] as const)('reports partial material saves and successful retry (%s)', async (lang) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mc-material-partial-'));
+  const file = join(dir, 'sessions.json');
+  const bankFile = join(dir, 'library.sqlite');
+  const store = new SessionStore(file);
+  const bank = new InterviewLibraryStore(bankFile);
+  const db = new DatabaseSync(bankFile);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  settings.ui.lang = lang;
+  const a = { id: 'A', name: 'Fictional A', createdAt: 1, turns: [], segments: [], resumeName: 'old', resumeText: 'Old fictional CV', jdText: 'Old JD' };
+  const b = { id: 'B', name: 'Fictional B', createdAt: 2, turns: [], segments: [], resumeName: 'other', resumeText: 'Other CV', jdText: 'Other JD' };
+  store.save({ sessions: [a, b], currentId: 'A' });
+  const original = bank.save({ resumeName: 'old', resumeText: a.resumeText, resumeSource: 'original', questions: ['Original fictional question?'] });
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const saveLibrary = vi.fn(async (data: InterviewLibraryUpdate) => bank.save(data));
+  const subscribe = () => () => undefined;
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('React', React);
+  const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => bank.get(), saveSessions, saveLibrary,
+    onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe, onShotHotkey: subscribe,
+    onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
+  });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  const dialog = () => container.querySelector<HTMLDialogElement>('.material-dialog');
+  const read = () => new SessionStore(file).load();
+  const readBank = () => {
+    const reopened = new InterviewLibraryStore(bankFile);
+    try { return reopened.get(); } finally { reopened.close(); }
+  };
+  const click = async (label: RegExp, scope: ParentNode = container) => {
+    const button = [...scope.querySelectorAll('button')].find(el => label.test(el.textContent ?? ''));
+    expect(button).toBeDefined(); await act(async () => button!.click());
+  };
+  const edit = async (slot: string, value: string) => {
+    const field = dialog()!.querySelector<HTMLTextAreaElement>(`textarea[data-library="${slot}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const save = () => click(/保存并用于本场|Save and use for this session/, dialog()!);
+  const status = () => dialog()!.querySelector('[role="status"]')?.textContent;
+  try {
+    await act(async () => root.render(<App />));
+    await click(/^面试资料$|^Materials$/);
+    await edit('resume', 'New fictional CV');
+    await edit('jd', 'New fictional JD');
+
+    // First stage fails: nothing was written in either store.
+    saveSessions.mockRejectedValueOnce(new Error('Synthetic session write failure'));
+    await save();
+    expect(read().sessions).toEqual([a, b]);
+    expect(readBank()).toEqual(original);
+    expect(saveLibrary).not.toHaveBeenCalled();
+    expect(status()).toContain('Synthetic session write failure');
+    const sessionMessage = status();
+
+    // Second stage fails inside the actual SQLite transaction after the file
+    // write completed. Both the draft and the distinction must remain visible.
+    db.exec("CREATE TRIGGER fail_bank_delete BEFORE DELETE ON questions BEGIN SELECT RAISE(ABORT, 'Synthetic bank write denied'); END");
+    await save();
+    expect(read().sessions[0]).toMatchObject({ id: 'A', resumeText: 'New fictional CV', jdText: 'New fictional JD' });
+    expect(read().sessions[1]).toEqual(b);
+    expect(readBank()).toEqual(original);
+    expect(saveLibrary).toHaveBeenCalledTimes(1);
+    expect(status()).toContain('Synthetic bank write denied');
+    const bankMessage = status();
+    expect(dialog()!.querySelector<HTMLTextAreaElement>('[data-library="resume"]')!.value).toBe('New fictional CV');
+    expect(dialog()!.querySelector<HTMLTextAreaElement>('[data-library="jd"]')!.value).toBe('New fictional JD');
+    db.exec('DROP TRIGGER fail_bank_delete');
+    await save();
+    expect(dialog()).toBeNull();
+    expect(readBank().resumeText).toBe('New fictional CV');
+    expect(readBank().questions).toEqual(original.questions);
+    expect(read().sessions[1]).toEqual(b);
+    await click(/^面试资料$|^Materials$/);
+    expect(dialog()!.querySelector<HTMLTextAreaElement>('[data-library="resume"]')!.value).toBe('New fictional CV');
+    expect(status()).toBeFalsy();
+    expect.soft(sessionMessage).toContain(lang === 'zh' ? '本场资料未确认保存，尚未保存题库或默认简历' : 'Session materials save was not confirmed; question bank and default resume were not saved');
+    expect.soft(bankMessage).toContain(lang === 'zh' ? '本场资料已保存，但题库或默认简历未确认保存' : 'Session materials were saved, but question bank or default resume save was not confirmed');
+  } finally {
+    await act(async () => root.unmount()); container.remove();
+    if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals(); db.close(); bank.close(); rmSync(dir, { recursive: true, force: true });
   }
 });
