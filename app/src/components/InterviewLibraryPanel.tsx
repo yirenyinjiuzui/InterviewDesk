@@ -25,6 +25,17 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       : stamp;
     return [`#${index + 1} ${session.name}`, session.jdName || (session.jdText ? (zh ? '已填写 JD' : 'JD provided') : (zh ? '无岗位资料' : 'No job material')), date].join(' · ');
   };
+  // Session IDs in restored archives need not use the current generator.
+  // Never let a valid ID select a synthetic legacy action instead of its row.
+  const sourceValues = new Set(sessions.map(session => session.id));
+  const legacyValue = (base: string) => {
+    let value = base;
+    while (sourceValues.has(value)) value += '-';
+    sourceValues.add(value);
+    return value;
+  };
+  const legacyResumeValue = legacyValue('legacy-global-resume');
+  const legacyJdValue = legacyValue('legacy-default-jd');
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const [tab, setTab] = useState('materials');
@@ -233,13 +244,13 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           <p className="settings-hint">{zh ? '只替换所选会话中有正文的资料；未提供的一项保留当前草稿。保存前可继续编辑。' : 'Only materials with text in the selected session replace draft fields. You can edit the draft before saving.'}</p>
           <select className="session-select" aria-label={zh ? '从已有会话导入' : 'Import saved materials'} value="" onChange={(e) => {
             const source = e.target.value;
-            if (source === 'legacy-global-resume') void importFile('legacy');
-            else if (source === 'legacy-default-jd') editMaterial('jd', { jdName: library.jdName ?? '', jdText: library.jdText ?? '', jdSource: library.jdSource ?? '' });
+            if (source === legacyResumeValue) void importFile('legacy');
+            else if (source === legacyJdValue) editMaterial('jd', { jdName: library.jdName ?? '', jdText: library.jdText ?? '', jdSource: library.jdSource ?? '' });
             else { const session = sessions.find((s) => s.id === source); if (session) useSession(session); }
           }}>
             <option value="">{zh ? '选择会话' : 'Select session'}</option>
-            {(hasLegacyFile || library.resumeSource === LEGACY_GLOBAL_SOURCE) && <option value="legacy-global-resume">{zh ? '导入旧版全局资料（简历）' : 'Import previous global resume'}</option>}
-            {library.jdText && <option value="legacy-default-jd">{zh ? '导入旧版默认 JD' : 'Import previous default JD'}</option>}
+            {(hasLegacyFile || library.resumeSource === LEGACY_GLOBAL_SOURCE) && <option value={legacyResumeValue}>{zh ? '导入旧版全局资料（简历）' : 'Import previous global resume'}</option>}
+            {library.jdText && <option value={legacyJdValue}>{zh ? '导入旧版默认 JD' : 'Import previous default JD'}</option>}
             {sessions.map((s, index) => <option key={s.id} value={s.id}>{materialSourceLabel(s, index)}</option>)}
           </select>
         </details>
