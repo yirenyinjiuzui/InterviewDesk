@@ -5,6 +5,22 @@ import type { InterviewBankAnswer, InterviewLibrary, InterviewLibraryUpdate, Sto
 import { DEFAULT_INTERVIEW_QUESTIONS, questionIdentityIssue } from '../shared/interviewLibrary';
 import { isOneLanguageAnswer, wouldTruncateSavedAnswer } from '../shared/interviewBank';
 
+// SQLite's declared TEXT affinity does not prohibit a restored BLOB or
+// NULL. Converting such a value with String() silently changes user data.
+const textColumns = {
+  profile: ['resume_name', 'resume_text', 'resume_source', 'jd_name', 'jd_text', 'jd_source'],
+  questions: ['text', 'english', 'chinese', 'material_key'],
+  answer_history: ['question', 'material_key', 'english', 'chinese'],
+} as const;
+
+function invalidStoredText(): Error {
+  return new Error('题库存储文本异常，已拒绝读取或保存以保留原数据。请备份后核对。 / Invalid stored text in interview library; reading or saving refused to preserve original data. Back up and review.');
+}
+function storedText(value: unknown): string {
+  if (typeof value !== 'string') throw invalidStoredText();
+  return value;
+}
+
 /** Local-only database. Sessions and encrypted API settings remain in their existing files. */
 export class InterviewLibraryStore {
   private db: DatabaseSync;
@@ -16,6 +32,8 @@ export class InterviewLibraryStore {
       // Check before schema creation/migration. Missing profile is only a
       // fresh database when no existing material or answers would be lost.
       this.assertNoPartialInitialization();
+      // Validate present columns before any schema migration can change the file.
+      this.assertTextStorage();
       this.db.exec('CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), resume_name TEXT NOT NULL, resume_text TEXT NOT NULL, resume_source TEXT NOT NULL); CREATE TABLE IF NOT EXISTS questions (position INTEGER PRIMARY KEY, text TEXT NOT NULL);');
       this.db.exec('CREATE TABLE IF NOT EXISTS answer_history (question TEXT NOT NULL, material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL, PRIMARY KEY(question, material_key))');
       const columns = this.db.prepare('PRAGMA table_info(profile)').all().map((row) => row.name);
@@ -54,18 +72,36 @@ export class InterviewLibraryStore {
     }
   }
 
+  private assertTextStorage(): void {
+    // Legacy schemas may omit newly introduced columns. Check only existing
+    // columns before migration; a normal missing field still receives its
+    // established empty-string default. These identifiers are static.
+    for (const [table, columns] of Object.entries(textColumns)) {
+      const present = new Set(this.db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name));
+      const conditions = columns.filter(column => present.has(column)).map(column => `typeof(${column}) <> 'text'`);
+      if (conditions.length && this.db.prepare(`SELECT 1 FROM ${table} WHERE ${conditions.join(' OR ')} LIMIT 1`).get()) {
+        throw invalidStoredText();
+      }
+    }
+  }
+
   get(): InterviewLibrary {
-    const row = this.db.prepare('SELECT resume_name, resume_text, resume_source, jd_name, jd_text, jd_source FROM profile WHERE id=1').get()!;
-    const questions = this.db.prepare('SELECT text, english, chinese, material_key FROM questions ORDER BY position').all();
-    const answers = Object.fromEntries(questions.filter((r) => r.english || r.chinese).map((r) => [String(r.text), { english: String(r.english), chinese: String(r.chinese), materialKey: String(r.material_key) }]));
+    const row = this.db.prepare('SELECT resume_name, resume_text, resume_source, jd_name, jd_text, jd_source FROM profile WHERE id=1').get();
+    if (!row) throw this.missingProfile();
+    // Check the actual rows read, including empty answers and their keys.
+    // Avoid a second scan or coercing an invalid value into editable text.
+    const questions = this.db.prepare('SELECT text, english, chinese, material_key FROM questions ORDER BY position').all().map(r => ({
+      text: storedText(r.text), english: storedText(r.english), chinese: storedText(r.chinese), materialKey: storedText(r.material_key),
+    }));
+    const answers = Object.fromEntries(questions.filter(r => r.english || r.chinese).map(r => [r.text, { english: r.english, chinese: r.chinese, materialKey: r.materialKey }]));
     const answerHistory: Record<string, InterviewBankAnswer[]> = Object.create(null);
     for (const prior of this.db.prepare('SELECT question, material_key, english, chinese FROM answer_history').all()) {
-      (answerHistory[String(prior.question)] ??= []).push({
-        english: String(prior.english), chinese: String(prior.chinese), materialKey: String(prior.material_key),
+      (answerHistory[storedText(prior.question)] ??= []).push({
+        english: storedText(prior.english), chinese: storedText(prior.chinese), materialKey: storedText(prior.material_key),
       });
     }
-    return { answers, answerHistory, jdName: String(row.jd_name), jdText: String(row.jd_text), jdSource: String(row.jd_source), resumeName: String(row.resume_name), resumeText: String(row.resume_text), resumeSource: String(row.resume_source),
-      questions: questions.map((r) => String(r.text)) };
+    return { answers, answerHistory, jdName: storedText(row.jd_name), jdText: storedText(row.jd_text), jdSource: storedText(row.jd_source), resumeName: storedText(row.resume_name), resumeText: storedText(row.resume_text), resumeSource: storedText(row.resume_source),
+      questions: questions.map(r => r.text) };
   }
   save(value: InterviewLibraryUpdate): InterviewLibrary {
     if (!value || !Array.isArray(value.questions) || !value.questions.every((q) => typeof q === 'string')) throw new Error('Invalid interview library');
@@ -99,6 +135,9 @@ export class InterviewLibraryStore {
         if (this.initialized) throw this.missingProfile();
         this.assertNoPartialInitialization();
       }
+      // External modification between the preflight read and the write lock
+      // must not be able to introduce a malformed value into archival.
+      this.assertTextStorage();
       // An independently damaged or partially restored library may already
       // contain historical answers with no corresponding question. The cleanup
       // below is intentional only for questions removed by this save, never
