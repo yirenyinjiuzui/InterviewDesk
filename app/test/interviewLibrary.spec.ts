@@ -525,3 +525,49 @@ it('rechecks text storage under the write lock if a preflight snapshot became st
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+it.each(['startup', 'live'] as const)('refuses a history layout that can erase another material version (%s)', mode => {
+  const {root, dir} = folder();
+  const file = join(dir, 'unique-history.sqlite');
+  let store: InterviewLibraryStore | undefined = new InterviewLibraryStore(file);
+  const question = 'Fictional material question?';
+  const [a,b,c] = ['A','B','C'].map(materialKey => ({
+    english: 'Synthetic answer ' + materialKey, chinese: '虚构答案 ' + materialKey, materialKey,
+  }));
+  try {
+    store.save({questions:[question], answers:{[question]:a}});
+    store.save({questions:[question], answers:{[question]:b}});
+    if (mode === 'startup') { store.close(); store=undefined; }
+    const db = new DatabaseSync(file);
+    db.exec('CREATE UNIQUE INDEX unexpected_question_unique ON answer_history(question)');
+    db.close();
+    const before = readFileSync(file);
+    const attempt = () => {
+      if (!store) store = new InterviewLibraryStore(file);
+      store.save({questions:[question], answers:{[question]:c}});
+    };
+    let error: unknown;
+    try { attempt(); } catch (e) { error=e; }
+    // Read independently: the old implementation silently evicts A when B is archived.
+    const inspect = new DatabaseSync(file, {readOnly:true});
+    const history = inspect.prepare('SELECT material_key FROM answer_history ORDER BY material_key').all().map(row=>row.material_key);
+    const current = inspect.prepare('SELECT material_key FROM questions WHERE text=?').get(question)?.material_key;
+    inspect.close();
+    expect({history,current}).toEqual({history:['A'],current:'B'});
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toMatch(/唯一约束|unique constraint/i);
+    if (mode === 'startup') expect(store).toBeUndefined();
+    expect(readFileSync(file)).toEqual(before);
+    store?.close(); store=undefined;
+    const repair = new DatabaseSync(file);
+    // An ordinary non-unique lookup index cannot evict archive rows.
+    repair.exec('DROP INDEX unexpected_question_unique; CREATE INDEX ordinary_question_lookup ON answer_history(question)'); repair.close();
+    store = new InterviewLibraryStore(file);
+    store.save({questions:[question], answers:{[question]:c}});
+    expect(['A','B','C'].map(key => answerForMaterial(store!.get(),question,key))).toEqual([a,b,c]);
+  } finally {
+    store?.close();
+    if (!resolve(dir).startsWith(root+sep)) throw Error('invalid path');
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
