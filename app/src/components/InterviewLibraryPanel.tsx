@@ -7,11 +7,12 @@ import { technicalKnowledge } from '../../shared/technicalKnowledge';
 import { useT } from '../i18n';
 import { formatReviewTime } from './ReviewTranscriptExport';
 
-export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFile, onSave, onApply, onClose }: {
+export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFile, onSave, onApply, onClose, onExplicitSaveChange }: {
   library: InterviewLibrary; sessions: StoredSession[]; current?: StoredSession | null; hasLegacyFile: boolean;
   onSave: (value: InterviewLibraryUpdate) => Promise<void>;
   onApply: (value: InterviewLibrary, personalInfo: PersonalInfo) => Promise<void>;
   onClose: () => void;
+  onExplicitSaveChange?: (saving: boolean) => void;
 }) {
   const t = useT(), zh = t.uiLang === 'zh';
   // Names alone are not unique: a saved session picker must make otherwise
@@ -104,6 +105,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const save = async () => {
     if (saveInProgress.current || !checkLibraryIdentity()) return;
     saveInProgress.current = true;
+    onExplicitSaveChange?.(true);
     setSaving(true);
     // Saving confirms the displayed draft, not a file still being parsed.
     materialRevision.current.resume++;
@@ -151,7 +153,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           : 'Session materials were saved, but question bank or default resume save was not confirmed. Your draft is kept; resolve the issue and retry.') + ' ' + detail);
       } else setMessage(detail);
     }
-    finally { saveInProgress.current = false; setSaving(false); setBusy(false); }
+    finally { saveInProgress.current = false; onExplicitSaveChange?.(false); setSaving(false); setBusy(false); }
   };
   const editAnswer = (question: string, field: 'english' | 'chinese', text: string) => setAnswers((old) => ({ ...old,
     [question]: { english: currentAnswer(question, old)?.english ?? '', chinese: currentAnswer(question, old)?.chinese ?? '', [field]: text, materialKey } }));

@@ -8,6 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { SessionStore } from '../electron/sessions';
 import { SettingsStore, plainCipher } from '../electron/settings';
+import type { TrayRendererCommand } from '../shared/trayMenu';
 import type { SessionsFile, InterviewLibraryUpdate } from '../shared/protocol';
 import { DatabaseSync } from 'node:sqlite';
 import { InterviewLibraryStore } from '../electron/interviewLibrary';
@@ -185,6 +186,8 @@ it.each([false, true])('does not auto-persist rejected materials (session rename
 // failure; reopening earlier also lets a late success close the new dialog.
 it.each([
   ['session', 'button'], ['session', 'cancel'], ['library', 'button'], ['library', 'cancel'],
+  ['session', 'new-session'], ['session', 'open-settings'], ['session', 'open-health'], ['session', 'open-help'],
+  ['library', 'new-session'], ['library', 'open-settings'], ['library', 'open-health'], ['library', 'open-help'],
 ] as const)('retains the materials draft if %s save is pending and %s closes', async (stage, closeWith) => {
   const dir = mkdtempSync(join(tmpdir(), 'mc-material-close-pending-'));
   const file = join(dir, 'sessions.json');
@@ -201,6 +204,7 @@ it.each([
   if (stage === 'session') saveSessions.mockImplementationOnce(() => pending);
   else saveLibrary.mockImplementationOnce(() => pending);
   const subscribe = () => () => undefined;
+  let trayCommand: (payload: { command: TrayRendererCommand }) => void = () => undefined;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('React', React);
   const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
@@ -209,7 +213,7 @@ it.each([
     platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
     getLibrary: async () => library, saveSessions, saveLibrary,
     onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe, onShotHotkey: subscribe,
-    onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
+    onTrayCommand: (cb: typeof trayCommand) => { trayCommand = cb; return () => undefined; }, getAppInfo: async () => null, asrReplay: async () => ({}), prewarm: vi.fn(),
   });
   const container = document.createElement('div'); document.body.append(container);
   const root = createRoot(container);
@@ -234,12 +238,16 @@ it.each([
     expect(saveLibrary).toHaveBeenCalledTimes(stage === 'library' ? 1 : 0);
     if (closeWith === 'button') {
       await act(async () => button(/^关闭$|^Close$/, dialog()!).click());
-    } else {
+    } else if (closeWith === 'cancel') {
       const cancel = new Event('cancel', { cancelable: true });
       await act(async () => { dialog()!.dispatchEvent(cancel); });
       expect(cancel.defaultPrevented).toBe(true);
+    } else {
+      await act(async () => trayCommand({ command: closeWith }));
     }
     expect(dialog()).not.toBeNull();
+    expect(container.querySelector<HTMLSelectElement>('.session-bar select')?.value).toBe('target');
+    expect(container.querySelectorAll('.session-bar select option')).toHaveLength(2);
     expect(button(/^关闭$|^Close$/, dialog()!).disabled).toBe(true);
     expect(field.value).toBe('Fictional pending revision');
     await act(async () => rejectPending(new Error('Fictional delayed write failure')));
@@ -257,6 +265,12 @@ it.each([
     expect(dialog()!.querySelector<HTMLTextAreaElement>('textarea[data-library="jd"]')!.value).toBe('Fictional pending revision');
     await act(async () => button(/^关闭$|^Close$/, dialog()!).click());
     expect(dialog()).toBeNull();
+    // The lock must be released: the tray can create a new session normally.
+    await act(async () => trayCommand({ command: 'new-session' }));
+    expect(container.querySelectorAll('.session-bar select option')).toHaveLength(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(read().sessions).toHaveLength(3);
+    expect(read().sessions.find(s => s.id === other.id)).toEqual(other);
   } finally {
     // Settle the controlled promise even on baseline assertion failure.
     await act(async () => rejectPending(new Error('Fictional test cleanup')));
