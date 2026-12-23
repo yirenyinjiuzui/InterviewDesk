@@ -35,6 +35,83 @@ describe('Interview materials import retry', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(['zh', 'en'] as const)('protects edited JD on close and personal details on Escape (%s)', async (lang) => {
+    const zh = lang === 'zh';
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    vi.stubGlobal('mc', { llmCancel: vi.fn(), pickKnowledge: vi.fn() });
+    await act(async () => root.render(<I18nProvider lang={lang}><InterviewLibraryPanel
+      library={{ resumeName: 'old.txt', resumeText: 'Old CV', resumeSource: '', questions: [] }}
+      current={{ id: 'A', name: 'Fictional A', createdAt: 1, turns: [], jdText: 'Old JD' }}
+      sessions={[]} hasLegacyFile={false} {...callbacks}
+    /></I18nProvider>));
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!;
+    const field = (selector: string) => container.querySelector<HTMLTextAreaElement>(selector)!;
+    const edit = async (selector: string, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(selector), value);
+        field(selector).dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    const close = () => act(async () => button(zh ? '关闭' : 'Close').click());
+    const escape = () => act(async () => { container.querySelector('dialog')!.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true })); });
+    const keep = () => button(zh ? '继续编辑' : 'Keep editing');
+    const discard = () => button(zh ? '放弃未保存更改' : 'Discard unsaved changes');
+
+    await edit('[data-library="jd"]', 'New synthetic JD');
+    field('[data-library="jd"]').focus();
+    await close();
+    expect(callbacks.onClose).not.toHaveBeenCalled();
+    expect(field('[data-library="jd"]').value).toBe('New synthetic JD');
+    expect(keep()).toBeDefined();
+    expect(document.activeElement).toBe(keep());
+    await act(async () => keep().click());
+    expect(discard()).toBeUndefined();
+    expect(document.activeElement).toBe(field('[data-library="jd"]'));
+
+    await edit('[data-fact="availability-pending"]', 'Synthetic availability');
+    await escape();
+    expect(callbacks.onClose).not.toHaveBeenCalled();
+    expect(keep()).toBeDefined();
+    await escape(); // a repeated Escape must not discard the draft
+    expect(callbacks.onClose).not.toHaveBeenCalled();
+    expect(field('[data-fact="availability-pending"]').value).toBe('Synthetic availability');
+    expect(field('[data-library="jd"]').value).toBe('New synthetic JD');
+    await act(async () => discard().click());
+    expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+  });
+
+  it.each(['unchanged', 'personal-only', 'imported'] as const)('closes only unchanged materials without confirmation (%s)', async (mode) => {
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    vi.stubGlobal('mc', { llmCancel: vi.fn(), pickKnowledge: vi.fn().mockResolvedValue({ name: 'new.txt', text: 'Synthetic imported CV' }) });
+    await act(async () => root.render(<I18nProvider lang="en"><InterviewLibraryPanel
+      library={{ resumeName: 'old.txt', resumeText: 'Old CV', resumeSource: '', questions: [] }}
+      current={{ id: 'A', name: 'Fictional A', createdAt: 1, turns: [], resumeText: 'Old CV', jdText: 'Old JD' }}
+      sessions={[]} hasLegacyFile={false} {...callbacks}
+    /></I18nProvider>));
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!;
+    if (mode === 'personal-only') await act(async () => {
+      const field = container.querySelector<HTMLTextAreaElement>('[data-fact="skills-confirmed"]')!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Synthetic skill');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    if (mode === 'imported') await act(async () => button('Import resume').click());
+    await act(async () => button('Close').click());
+    if (mode === 'unchanged') {
+      expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+      expect(button('Keep editing')).toBeUndefined();
+    } else {
+      expect(callbacks.onClose).not.toHaveBeenCalled();
+      expect(button('Keep editing')).toBeDefined();
+      await act(async () => button('Keep editing').click());
+      await act(async () => button('Save and use for this session').click());
+      expect(callbacks.onApply).toHaveBeenCalledTimes(1);
+      expect(callbacks.onSave).toHaveBeenCalledTimes(1);
+      expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('clears the error after a successful retry in the same panel, but not after cancellation', async () => {
     const bad = join(dir, 'legacy.txt');
     const good = join(dir, 'resume.txt');

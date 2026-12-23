@@ -81,10 +81,36 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const saveInProgress = useRef(false);
+  // Compare the editable material fields, not the library's saved questions
+  // or checkpointed answers, which can change independently of this draft.
+  const materialSignature = JSON.stringify([
+    draft.resumeName, draft.resumeText, draft.resumeSource,
+    draft.jdName, draft.jdText, draft.jdSource,
+    ...((Object.keys(PERSONAL_INFO_CATEGORIES) as PersonalInfoCategory[])
+      .map(key => [info[key]?.confirmed ?? '', info[key]?.pending ?? ''])),
+  ]);
+  const initialMaterialSignature = useRef(materialSignature);
+  const [confirmMaterialDiscard, setConfirmMaterialDiscard] = useState(false);
+  const keepEditingButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const keepEditing = () => {
+    setConfirmMaterialDiscard(false);
+    if (returnFocus.current?.isConnected) returnFocus.current.focus();
+    else closeButton.current?.focus();
+  };
+  useEffect(() => { if (confirmMaterialDiscard) keepEditingButton.current?.focus(); }, [confirmMaterialDiscard]);
   const requestClose = () => {
     // An explicit save may still fail. Keep its editable draft and error
     // visible until both writes resolve, including native dialog cancellation.
-    if (!saveInProgress.current) onClose();
+    if (saveInProgress.current || confirmMaterialDiscard) return;
+    if (materialSignature !== initialMaterialSignature.current) {
+      const active = document.activeElement;
+      returnFocus.current = active instanceof HTMLElement && dialog.current?.contains(active) ? active : closeButton.current;
+      setConfirmMaterialDiscard(true);
+      return;
+    }
+    onClose();
   };
   const [message, setMessage] = useState('');
   const materialRevision = useRef({ resume: 0, jd: 0 });
@@ -116,6 +142,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const save = async () => {
     if (saveInProgress.current || !checkLibraryIdentity()) return;
     saveInProgress.current = true;
+    setConfirmMaterialDiscard(false);
     onExplicitSaveChange?.(true);
     setSaving(true);
     // Saving confirms the displayed draft, not a file still being parsed.
@@ -235,7 +262,14 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   };
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '面试资料' : 'Interview materials'} onCancel={(e) => { e.preventDefault(); requestClose(); }}>
     <section className="settings library-panel">
-      <div className="material-panel-head"><h2>{zh ? '面试资料' : 'Interview materials'}</h2><button className="btn btn-sm" disabled={saving} onClick={requestClose}>{zh ? '关闭' : 'Close'}</button></div>
+      <div className="material-panel-head"><h2>{zh ? '面试资料' : 'Interview materials'}</h2><button className="btn btn-sm" ref={closeButton} disabled={saving} onClick={requestClose}>{zh ? '关闭' : 'Close'}</button></div>
+      {confirmMaterialDiscard && <div className="material-help">
+        <p role="alert">{zh ? '面试资料有尚未保存的更改。关闭将放弃此窗口中所有尚未保存的更改（包括题库草稿）。' : 'Interview materials have unsaved changes. Closing discards all unsaved edits in this panel, including question drafts.'}</p>
+        <div className="library-actions">
+          <button type="button" className="btn btn-sm" ref={keepEditingButton} onClick={keepEditing}>{zh ? '继续编辑' : 'Keep editing'}</button>
+          <button type="button" className="btn btn-sm" disabled={saving} onClick={() => { if (!saveInProgress.current) onClose(); }}>{zh ? '放弃未保存更改' : 'Discard unsaved changes'}</button>
+        </div>
+      </div>}
       <div className="material-tabs">{[['materials', zh ? '简历与岗位' : 'Resume & job'], ['questions', zh ? '题库' : 'Questions']].map(([id, label]) => <button key={id} className={`btn btn-sm ${tab === id ? 'btn-on' : ''}`} onClick={() => { setTab(id); setQuestionsOnly(false); }}>{label}</button>)}</div>
       <fieldset disabled={busy} className="library-material-fields" hidden={tab !== 'materials'}>
         <p className="settings-hint">{zh ? '简历可用于本场和以后的新面试。岗位 JD 仅用于本场，新建面试时可粘贴或导入新的 JD。' : 'The resume applies to this and future interviews. Paste or import a separate job description for each session.'}</p>
