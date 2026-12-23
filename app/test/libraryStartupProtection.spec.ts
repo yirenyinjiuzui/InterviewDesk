@@ -37,7 +37,8 @@ vi.mock('../electron/knowledge', () => ({ KnowledgeStore: class {} }));
 vi.mock('../electron/tray', () => ({ AppTray: class { exists = true; } }));
 vi.mock('../electron/mouseShortcuts', () => ({ MouseShortcuts: class { configure() {} } }));
 
-it('reports the partially restored library and quits before creating a window or enabling IPC', async () => {
+it.each(['missing profile','invalid stored text'] as const)('reports %s and quits before creating a window or enabling IPC', async (kind) => {
+  vi.resetModules(); vi.clearAllMocks();
   fixture.dir = mkdtempSync(join(tmpdir(), 'mc-library-startup-'));
   const file = join(fixture.dir, 'interview-library.sqlite');
   const library = new InterviewLibraryStore(file);
@@ -46,13 +47,15 @@ it('reports the partially restored library and quits before creating a window or
   library.save({ questions: [question], answers: { [question]: { english: 'Answer B', chinese: '虚构乙', materialKey: 'B' } } });
   library.close();
   const db = new DatabaseSync(file);
-  db.exec('DELETE FROM profile'); db.close();
+  if (kind === 'missing profile') db.exec('DELETE FROM profile');
+  else db.prepare('UPDATE questions SET english=?').run(Buffer.from('Fictional binary answer'));
+  db.close();
   const before = readFileSync(file);
   try {
     await import('../electron/main');
     await vi.waitFor(() => expect(fixture.quit).toHaveBeenCalledOnce());
     expect(fixture.showErrorBox).toHaveBeenCalledWith('MeetingCopilot',
-      expect.stringContaining('Missing library profile'));
+      expect.stringContaining(kind === 'missing profile' ? 'Missing library profile' : 'Invalid stored text'));
     expect(fixture.showErrorBox.mock.calls[0][1]).toContain(file);
     expect(fixture.showErrorBox.mock.calls[0][1]).toContain('Back up');
     expect(fixture.handle).not.toHaveBeenCalled();

@@ -276,3 +276,34 @@ it.each([' padded ', '   ', 'first line\nsecond line', 'first line\rsecond line'
     } finally { rmSync(dir,{recursive:true,force:true}); }
   }
 );
+
+it.each([
+  ['profile','resume_text','id=1'],
+  ['questions','text','position=0'],
+  ['questions','english','position=0'],
+  ['answer_history','chinese',"material_key='"+alpha.materialKey+"'"],
+] as const)('rejects a BLOB in %s.%s without disclosing or changing it', (table,column,where) => {
+  const dir=mkdtempSync(join(tmpdir(),'meeting-backup-storage-class-'));
+  const file=join(dir,'fictional.sqlite'), scratch=join(dir,'scratch');
+  mkdirSync(scratch);
+  try {
+    const store=new InterviewLibraryStore(file);
+    try {
+      store.save({...store.get(),resumeText:'Fictional CV',questions:[question],answers:{[question]:alpha}});
+      store.save({questions:[question],answers:{[question]:beta}});
+    } finally {store.close();}
+    const db=new DatabaseSync(file);
+    db.prepare(`UPDATE ${table} SET ${column}=? WHERE ${where}`).run(Buffer.from('PRIVATE-SYNTHETIC-BLOB'));
+    expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');
+    db.close();
+    const before=readFileSync(file);
+    const check=spawnSync(process.execPath,[cli,file],{encoding:'utf-8',
+      env:{...process.env,TMPDIR:scratch,TEMP:scratch,TMP:scratch},timeout:15000});
+    expect(check.error).toBeUndefined();
+    expect(check.status).toBe(1);
+    expect(check.stderr).toMatch(/存储文本异常/);
+    expect(check.stdout+check.stderr).not.toMatch(/PRIVATE-SYNTHETIC|fictional\.sqlite|secret-fictional/);
+    expect(readFileSync(file)).toEqual(before);
+    expect(readdirSync(scratch)).toEqual([]);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
