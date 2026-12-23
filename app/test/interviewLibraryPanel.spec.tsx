@@ -503,6 +503,54 @@ describe('Interview materials import retry', () => {
     } finally { await act(async () => finish()); }
   });
 
+  it.each(['latest', 'history'] as const)('does not replace a saved bilingual answer with one missing language (%s)', async (slot) => {
+    vi.stubGlobal('mc', { llmCancel: vi.fn() });
+    const file = join(dir, 'partial-edit.sqlite');
+    const question = 'Fictional practice question?';
+    let store = new InterviewLibraryStore(file);
+    const current = { id: 'A', name: 'Fictional session A', createdAt: 1, turns: [], resumeText: 'Synthetic CV', jdText: 'Role A' };
+    const original = {english: 'Original role A answer.', chinese: '原岗位甲答案。', materialKey: bankMaterialKey(current.resumeText, current.jdText)};
+    const other = {english: 'Original role B answer.', chinese: '原岗位乙答案。', materialKey: bankMaterialKey(current.resumeText, 'Role B')};
+    try {
+      for (const answer of slot === 'latest' ? [other, original] : [original, other]) {
+        store.save({questions: [question], answers: {[question]: answer}});
+      }
+      const before = store.get();
+      const onApply = vi.fn().mockResolvedValue(undefined), onClose = vi.fn();
+      const onSave = vi.fn(async (value: import('../shared/protocol').InterviewLibraryUpdate) => { store.save(value); });
+      await act(async () => root.render(<I18nProvider lang="zh"><InterviewLibraryPanel library={before}
+        current={current} sessions={[current]} hasLegacyFile={false} onApply={onApply} onSave={onSave} onClose={onClose}/></I18nProvider>));
+      const click = (label: string) => act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === label)!.click());
+      await click('题库');
+      const field = container.querySelector<HTMLTextAreaElement>(slot === 'latest' ? '[data-bank-chinese]' : '[data-bank-english]')!;
+      const edit = (text: string) => act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+      });
+      await edit(' ');
+      await click('保存并用于本场');
+      // The current source is a real persistent SQLite library, not a mock.
+      // A failed replacement must keep the original answer and the draft.
+      const after = store.get();
+      expect(after).toEqual(before);
+      expect(onApply).not.toHaveBeenCalled();
+      expect(onSave).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(container.querySelector('.conn-hint')?.textContent).toMatch(/完整|英文|中文/);
+      expect(field.value).toBe(' ');
+      await edit(slot === 'latest' ? '修正后的甲答案。' : 'Edited role A answer.');
+      await click('保存并用于本场');
+      expect(onApply).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      store.close(); store = new InterviewLibraryStore(file);
+      const saved = store.get();
+      expect(saved.answers?.[question]).toEqual({...original,
+        ...(slot === 'latest' ? {chinese:'修正后的甲答案。'} : {english:'Edited role A answer.'})});
+      expect(saved.answerHistory?.[question]).toContainEqual(other);
+    } finally { store.close(); }
+  });
+
   it('saves a no-answer technical question through the panel and preserves it on reopening', async () => {
     vi.stubGlobal('mc', { llmCancel: vi.fn() });
     const file = join(dir, 'save-empty-question.sqlite');

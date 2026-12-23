@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import type { InterviewBankAnswer, InterviewLibrary, InterviewLibraryUpdate, StoredSession } from '../shared/protocol';
 import { DEFAULT_INTERVIEW_QUESTIONS, questionIdentityIssue } from '../shared/interviewLibrary';
+import { isOneLanguageAnswer, wouldTruncateSavedAnswer } from '../shared/interviewBank';
 
 /** Local-only database. Sessions and encrypted API settings remain in their existing files. */
 export class InterviewLibraryStore {
@@ -116,6 +117,18 @@ export class InterviewLibraryStore {
           WHERE q.english COLLATE BINARY IS NOT h.english OR q.chinese COLLATE BINARY IS NOT h.chinese
           LIMIT 1`).get()) {
         throw new Error('同一题目与同一资料的当前和历史答案冲突，已拒绝保存以保留原数据。请备份后核对。 / Conflicting current and historical answers for the same material; saving refused. Back up and review.');
+      }
+      // Compare the actual committed slots under the write lock, not the
+      // caller's stale snapshot. A partial edit must not evict the complete
+      // current or archived answer for the same material.
+      if (hasProfile) {
+        const partial = questions.filter(question => Object.hasOwn(answers, question) && isOneLanguageAnswer(answers[question]));
+        if (partial.length) {
+          const committed = this.get();
+          if (partial.some(question => wouldTruncateSavedAnswer(committed, question, answers[question]))) {
+            throw new Error('已保存答案需要完整英文和中文，已拒绝覆盖原答案。 / Complete bilingual answer required; original answer preserved.');
+          }
+        }
       }
       if (profile) {
         const resumeOnly = [profile.jdName, profile.jdText, profile.jdSource].every((v) => v === undefined);
