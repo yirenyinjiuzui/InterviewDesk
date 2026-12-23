@@ -127,6 +127,7 @@ export function App() {
   const answerLangRef = useRef<AnswerLang>('chinese');
   const loaded = useRef(false);
   const explicitSessionSaveInProgress = useRef(false);
+  const materialSaveInProgress = useRef(false);
   const pendingSessionSave = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Drafts are process-local, keyed by session, and never enter the saved history.
   const [reviewDrafts, setReviewDrafts] = useState(new Map<string, ReviewNoteDraft>());
@@ -869,6 +870,11 @@ export function App() {
    */
   useEffect(() => {
     return window.mc.onTrayCommand(({ command }) => {
+      // The native tray bypasses the modal's close button and Esc guard.
+      // Wait until both material writes settle; the draft must remain available
+      // if either write fails. Do not queue implicit navigation on completion.
+      if (materialSaveInProgress.current && (command === 'new-session' ||
+          command === 'open-settings' || command === 'open-health' || command === 'open-help')) return;
       switch (command) {
         case 'toggle-capture':
           if (capturing) void stopCapture();
@@ -1110,6 +1116,7 @@ export function App() {
       {showLibrary && library && workspace === 'interview' && <InterviewLibraryPanel key={currentId} library={library} current={current} hasLegacyFile={!!settings?.knowledge.chars}
         sessions={sessions.filter((session) => sessionWorkspace(session) === 'interview')}
         onClose={() => setShowLibrary(false)}
+        onExplicitSaveChange={(saving) => { materialSaveInProgress.current = saving; }}
         onSave={async (value) => { const saved = await window.mc.saveLibrary(value); libraryRef.current = saved; setLibrary(saved); }}
         onApply={async (value, personalInfo) => {
           if (explicitSessionSaveInProgress.current) throw new Error(t.uiLang === 'zh' ? '正在保存会话，请稍后重试。' : 'A session save is in progress. Please try again.');
