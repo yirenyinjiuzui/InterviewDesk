@@ -99,3 +99,48 @@ it.each(['zh', 'en'] as const)('preserves the other draft field when a saved int
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps restored session IDs distinct from legacy material actions', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('React', React);
+  const pickKnowledge = vi.fn(async () => ({ name: 'Legacy file', text: 'Legacy file text' }));
+  vi.stubGlobal('mc', { llmCancel: vi.fn(), pickKnowledge });
+  Object.defineProperty(window.HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.open = true; } });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  const sessions: StoredSession[] = [
+    { id: 'legacy-default-jd', name: 'Fictional A', createdAt: 1, turns: [], resumeText: 'CV A', jdText: 'JD A' },
+    { id: 'legacy-global-resume', name: 'Fictional B', createdAt: 2, turns: [], resumeText: 'CV B', jdText: 'JD B' },
+  ];
+  const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+  try {
+    await act(async () => root.render(<I18nProvider lang="en"><InterviewLibraryPanel
+      library={{ resumeName: '', resumeText: '', resumeSource: '', jdName: 'Legacy JD', jdText: 'Unrelated legacy JD', questions: [] }}
+      sessions={sessions} hasLegacyFile={true} {...callbacks}
+    /></I18nProvider>));
+    const select = container.querySelector<HTMLSelectElement>('select.session-select')!;
+    const choose = async (label: string) => {
+      const option = [...select.options].find(o => o.textContent?.includes(label))!;
+      await act(async () => {
+        select.value = option.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    };
+    const text = (key: string) => container.querySelector<HTMLTextAreaElement>(`[data-library="${key}"]`)!.value;
+    await choose('Fictional A');
+    expect([text('resume'), text('jd')]).toEqual(['CV A', 'JD A']);
+    await choose('Fictional B');
+    expect([text('resume'), text('jd')]).toEqual(['CV B', 'JD B']);
+    expect(pickKnowledge).not.toHaveBeenCalled();
+    expect(new Set([...select.options].map(o => o.value)).size).toBe(select.options.length);
+    await choose('Import previous default JD');
+    expect([text('resume'), text('jd')]).toEqual(['CV B', 'Unrelated legacy JD']);
+    await choose('Import previous global resume');
+    expect(pickKnowledge).toHaveBeenCalledExactlyOnceWith('legacy');
+    expect([text('resume'), text('jd')]).toEqual(['Legacy file text', 'Unrelated legacy JD']);
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals();
+  }
+});
