@@ -51,6 +51,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const [search, setSearch] = useState('');
   const [questionFilter, setQuestionFilter] = useState<'all' | 'ready' | 'outdated' | 'pending'>('all');
   const [answers, setAnswers] = useState<Record<string, InterviewBankAnswer>>(library.answers ?? {});
+  const manuallyEditedQuestions = useRef(new Set<string>());
   const preparing = useRef(false);
   const preparationId = useRef('');
   const checkpointingAnswer = useRef(false);
@@ -90,24 +91,33 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       .map(key => [info[key]?.confirmed ?? '', info[key]?.pending ?? ''])),
   ]);
   const initialMaterialSignature = useRef(materialSignature);
-  const [confirmMaterialDiscard, setConfirmMaterialDiscard] = useState(false);
+  // Only manual answer edits can add unsaved work here. Preparation checkpoints
+  // persist independently, and filter/practice state is not a draft.
+  const questionDraftChanged = questionText !== library.questions.join('\n') ||
+    [...manuallyEditedQuestions.current].some(question => {
+      const edited = Object.hasOwn(answers, question) ? answers[question] : undefined;
+      if (!edited) return false;
+      const saved = answerForMaterial(library, question, edited.materialKey, generalKey);
+      return edited.english !== (saved?.english ?? '') || edited.chinese !== (saved?.chinese ?? '');
+    });
+  const [confirmDraftDiscard, setConfirmDraftDiscard] = useState(false);
   const keepEditingButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const keepEditing = () => {
-    setConfirmMaterialDiscard(false);
+    setConfirmDraftDiscard(false);
     if (returnFocus.current?.isConnected) returnFocus.current.focus();
     else closeButton.current?.focus();
   };
-  useEffect(() => { if (confirmMaterialDiscard) keepEditingButton.current?.focus(); }, [confirmMaterialDiscard]);
+  useEffect(() => { if (confirmDraftDiscard) keepEditingButton.current?.focus(); }, [confirmDraftDiscard]);
   const requestClose = () => {
     // An explicit save may still fail. Keep its editable draft and error
     // visible until both writes resolve, including native dialog cancellation.
-    if (saveInProgress.current || confirmMaterialDiscard) return;
-    if (materialSignature !== initialMaterialSignature.current) {
+    if (saveInProgress.current || confirmDraftDiscard) return;
+    if (materialSignature !== initialMaterialSignature.current || questionDraftChanged) {
       const active = document.activeElement;
       returnFocus.current = active instanceof HTMLElement && dialog.current?.contains(active) ? active : closeButton.current;
-      setConfirmMaterialDiscard(true);
+      setConfirmDraftDiscard(true);
       return;
     }
     onClose();
@@ -142,7 +152,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const save = async () => {
     if (saveInProgress.current || !checkLibraryIdentity()) return;
     saveInProgress.current = true;
-    setConfirmMaterialDiscard(false);
+    setConfirmDraftDiscard(false);
     onExplicitSaveChange?.(true);
     setSaving(true);
     // Saving confirms the displayed draft, not a file still being parsed.
@@ -193,8 +203,11 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     }
     finally { saveInProgress.current = false; onExplicitSaveChange?.(false); setSaving(false); setBusy(false); }
   };
-  const editAnswer = (question: string, field: 'english' | 'chinese', text: string) => setAnswers((old) => ({ ...old,
-    [question]: { english: currentAnswer(question, old)?.english ?? '', chinese: currentAnswer(question, old)?.chinese ?? '', [field]: text, materialKey } }));
+  const editAnswer = (question: string, field: 'english' | 'chinese', text: string) => {
+    manuallyEditedQuestions.current.add(question);
+    setAnswers((old) => ({ ...old,
+      [question]: { english: currentAnswer(question, old)?.english ?? '', chinese: currentAnswer(question, old)?.chinese ?? '', [field]: text, materialKey } }));
+  };
   const prepareAll = async () => {
     if (!checkLibraryIdentity()) return;
     preparing.current = true; setBusy(true); setMessage('');
@@ -263,8 +276,8 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '面试资料' : 'Interview materials'} onCancel={(e) => { e.preventDefault(); requestClose(); }}>
     <section className="settings library-panel">
       <div className="material-panel-head"><h2>{zh ? '面试资料' : 'Interview materials'}</h2><button className="btn btn-sm" ref={closeButton} disabled={saving} onClick={requestClose}>{zh ? '关闭' : 'Close'}</button></div>
-      {confirmMaterialDiscard && <div className="material-help">
-        <p role="alert">{zh ? '面试资料有尚未保存的更改。关闭将放弃此窗口中所有尚未保存的更改（包括题库草稿）。' : 'Interview materials have unsaved changes. Closing discards all unsaved edits in this panel, including question drafts.'}</p>
+      {confirmDraftDiscard && <div className="material-help">
+        <p role="alert">{zh ? '此窗口有尚未保存的更改。关闭将放弃所有尚未保存的资料及题库草稿。' : 'This panel has unsaved changes. Closing discards all unsaved material and question-bank drafts.'}</p>
         <div className="library-actions">
           <button type="button" className="btn btn-sm" ref={keepEditingButton} onClick={keepEditing}>{zh ? '继续编辑' : 'Keep editing'}</button>
           <button type="button" className="btn btn-sm" disabled={saving} onClick={() => { if (!saveInProgress.current) onClose(); }}>{zh ? '放弃未保存更改' : 'Discard unsaved changes'}</button>
