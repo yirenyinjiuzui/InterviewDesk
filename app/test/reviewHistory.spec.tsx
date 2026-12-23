@@ -273,3 +273,53 @@ it('does not let an older pending saved-note clipboard write overwrite a newer s
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['zh', 'en'] as const)('distinguishes otherwise identical archive rows by saved role and stable archive number (%s)', async lang => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const oldShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  const node = document.createElement('div'); document.body.append(node);
+  const root = createRoot(node);
+  const time = Date.parse('2026-12-09T16:00:00Z');
+  const sessions = [
+    {...session('a', 'Same interview', time, 'Synthetic transcript A'), reviewNote: 'Saved note A', jdName: 'Role A', jdText: 'PRIVATE JD BODY A'},
+    {...session('b', 'Same interview', time, 'Synthetic transcript B'), reviewNote: 'Saved note B', jdName: 'Role B', jdText: 'PRIVATE JD BODY B'},
+    {...session('c', 'Same interview', time, 'Synthetic transcript C'), reviewNote: 'Saved note C', jdName: 'Role B', jdText: 'PRIVATE JD BODY C'},
+  ];
+  const before = structuredClone(sessions);
+  const button = (name: string) => [...node.querySelectorAll('button')].find(b => b.textContent === name)!;
+  const details = () => [...node.querySelectorAll('ul button[aria-describedby]')].map(b => document.getElementById(b.getAttribute('aria-describedby')!)?.textContent);
+  try {
+    await act(async () => root.render(<I18nProvider lang={lang}><ReviewHistory sessions={sessions} recording={false}/></I18nProvider>));
+    await act(async () => button(lang === 'zh' ? '复盘：历史查找' : 'Review: find history').click());
+    const initial = details();
+    expect(new Set(initial).size).toBe(3);
+    expect(initial[0]).toContain('Role A');
+    expect(initial[1]).toContain('Role B');
+    expect(initial[2]).toContain('Role B');
+    expect(initial[1]).toContain('#2');
+    expect(initial[2]).toContain('#3');
+    expect(node.textContent).not.toMatch(/PRIVATE JD BODY|Saved note [ABC]|Synthetic transcript/);
+    const select = node.querySelector<HTMLSelectElement>('select')!;
+    await act(async () => { select.value = 'notes'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    const input = node.querySelector<HTMLInputElement>('input[type=search]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Saved note C');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(details()).toHaveLength(1);
+    expect(details()[0]).toContain('#3');
+    await act(async () => button('Same interview').click());
+    expect(node.textContent).toContain('Saved note C');
+    expect(node.textContent).not.toContain('Saved note B');
+    expect(node.textContent).not.toContain('PRIVATE JD BODY');
+    expect(sessions).toEqual(before);
+  } finally {
+    await act(async () => root.unmount()); node.remove();
+    if (oldShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', oldShow);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    vi.unstubAllGlobals();
+  }
+});

@@ -54,6 +54,20 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
   }, [limit]);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const matches = useMemo(() => matchingHistory(sessions, query, day, zh, scope), [sessions, query, day, zh, scope]);
+  // A restored/copied archive can contain sessions with identical names,
+  // millisecond timestamps, segment counts and note indicators. Keep the
+  // disambiguator stable when filters or page size change; don't expose IDs
+  // or review contents before the user selects a session.
+  const detailsKey = (s: StoredSession) => JSON.stringify([
+    s.name, dateLabel(s, zh), s.segments?.length ?? 0, Boolean(s.reviewNote?.trim()),
+  ]);
+  const rowCounts = new Map<string, number>();
+  const archiveNumber = new Map<string, number>();
+  sessions.filter(hasReview).forEach((s, index) => {
+    const key = detailsKey(s);
+    rowCounts.set(key, (rowCounts.get(key) ?? 0) + 1);
+    archiveNumber.set(s.id, index + 1);
+  });
   const selected = matches.find(s => s.id === selectedId);
   const resetSelection = () => { setSelectedId(''); setLimit(50); };
   return <dialog ref={dialog} className="material-dialog" aria-label={zh ? '历史复盘查找' : 'Find review history'}
@@ -75,7 +89,7 @@ function HistoryDialog({ sessions, onClose }: { sessions: StoredSession[]; onClo
         const detailsId = `${resultId}-review-details-${index}`;
         return <li className="bank-entry" key={s.id}>
           <button className="btn" aria-pressed={selectedId === s.id} aria-describedby={detailsId} onClick={() => setSelectedId(s.id)}>{s.name}</button>
-          <span id={detailsId} className="settings-hint">{dateLabel(s, zh)} · {s.segments?.length ?? 0} {zh ? '段' : 'segments'}{s.reviewNote?.trim() ? (zh ? ' · 有个人笔记' : ' · Personal notes') : ''}</span>
+          <span id={detailsId} className="settings-hint">{dateLabel(s, zh)} · {s.segments?.length ?? 0} {zh ? '段' : 'segments'}{s.reviewNote?.trim() ? (zh ? ' · 有个人笔记' : ' · Personal notes') : ''}{(rowCounts.get(detailsKey(s)) ?? 0) > 1 && <> · {zh ? '历史编号' : 'Archive'} #{archiveNumber.get(s.id)}{s.jdName?.trim() ? ` · ${s.jdName}` : ''}</>}</span>
           {selected?.id === s.id && <section aria-label={zh ? '已选会话' : 'Selected session'}>
             {s.reviewNote?.trim() && <SavedReviewNote note={s.reviewNote} zh={zh}/>}
             <ReviewTranscriptSearch session={s} recording={false}/>
