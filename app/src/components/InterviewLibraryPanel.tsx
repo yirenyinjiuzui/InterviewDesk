@@ -109,6 +109,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     materialRevision.current.resume++;
     materialRevision.current.jd++;
     setBusy(true); setMessage(zh ? '正在保存面试资料，请稍候。' : 'Saving interview materials. Please wait.');
+    let stage: 'validation' | 'session' | 'library' = 'validation';
     try {
       const savedAnswers = { ...answers };
       for (const question of questions) {
@@ -128,14 +129,28 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       const value = { ...draft, questions, answers: savedAnswers };
       const publishResume = draft.resumeText !== sessionResume.resumeText || draft.resumeName !== sessionResume.resumeName
         || (library.resumeSource === LEGACY_GLOBAL_SOURCE && draft.resumeSource === 'knowledge.md');
+      stage = 'session';
       await onApply(value, info);
       const bank = { questions, answers: savedAnswers };
+      stage = 'library';
       await onSave(publishResume ? { ...library, ...bank,
         resumeName: draft.resumeName, resumeText: draft.resumeText, resumeSource: draft.resumeSource,
       } : bank);
       onClose();
     }
-    catch (e) { setMessage((e as Error).message); }
+    catch (e) {
+      // The current session archive and the question bank/default resume
+      // are independent writes. Do not imply that a successful first write
+      // was rolled back, or that an unconfirmed second write succeeded.
+      const detail = e instanceof Error ? e.message : String(e);
+      if (stage === 'session') {
+        setMessage((zh ? '本场资料未确认保存，尚未保存题库或默认简历。草稿仍保留，请解决问题后重试。'
+          : 'Session materials save was not confirmed; question bank and default resume were not saved. Your draft is kept; resolve the issue and retry.') + ' ' + detail);
+      } else if (stage === 'library') {
+        setMessage((zh ? '本场资料已保存，但题库或默认简历未确认保存。草稿仍保留，请解决问题后重试。'
+          : 'Session materials were saved, but question bank or default resume save was not confirmed. Your draft is kept; resolve the issue and retry.') + ' ' + detail);
+      } else setMessage(detail);
+    }
     finally { saveInProgress.current = false; setSaving(false); setBusy(false); }
   };
   const editAnswer = (question: string, field: 'english' | 'chinese', text: string) => setAnswers((old) => ({ ...old,
