@@ -38,6 +38,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const [info, setInfo] = useState<PersonalInfo>(() => structuredClone(current?.personalInfo ?? {}));
   const [questionText, setQuestionText] = useState(library.questions.join('\n'));
   const [search, setSearch] = useState('');
+  const questionSearch = useRef<HTMLInputElement>(null);
   const [questionFilter, setQuestionFilter] = useState<'all' | 'ready' | 'outdated' | 'pending'>('all');
   const [answers, setAnswers] = useState<Record<string, InterviewBankAnswer>>(library.answers ?? {});
   const preparing = useRef(false);
@@ -269,7 +270,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
             onClick={() => setQuestionsOnly((value) => !value)}>{zh ? '只看题目' : 'Questions only'}</button>
           {questionsOnly && <span className="settings-hint">{zh ? '练习视图：默认隐藏答案。练完可查看对应的已保存答案；不会自动保存或调用模型。' : 'Practice view: answers start hidden. Reveal a matching saved answer after practising. Nothing is saved or generated here.'}</span>}
         </div>
-        <input data-library="search" placeholder={zh ? '搜索题目' : 'Search questions'} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input ref={questionSearch} data-library="search" placeholder={zh ? '搜索题目' : 'Search questions'} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="library-actions">
           <label>{zh ? '已保存的准备状态' : 'Saved preparation status'} <select data-library="question-filter" aria-label={zh ? '已保存的准备状态' : 'Saved preparation status'} value={questionFilter} onChange={(e) => setQuestionFilter(e.target.value as typeof questionFilter)}>
             {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((status) => <option key={status} value={status}>
@@ -279,14 +280,28 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           <span aria-live="polite">{zh ? `符合筛选：${visibleEntries.length} / ${entries.length} 道题` : `Matching questions: ${visibleEntries.length} / ${entries.length}`}</span>
         </div>
 
+        {entries.length === 0 ? (
+          <p className="settings-hint">{questionsOnly
+            ? (zh ? '题库还没有题目。关闭「只看题目」后，可以在「编辑题目」里添加。' : 'The question bank is empty. Turn off “Questions only” and add questions under “Edit questions”.')
+            : (zh ? '题库还没有题目。请在「编辑题目」里添加。' : 'The question bank is empty. Add questions under “Edit questions”.')}</p>
+        ) : visibleEntries.length === 0 ? (
+          <div className="library-actions">
+            <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>
+            <button type="button" className="btn btn-sm" onClick={() => {
+              setSearch('');
+              setQuestionFilter('all');
+              questionSearch.current?.focus();
+            }}>{zh ? '清除筛选' : 'Clear filters'}</button>
+          </div>
+        ) : null}
         {questionsOnly ? (
-          <PracticeQuestions key={JSON.stringify([search, questionFilter])} entries={visibleEntries} zh={zh}/>
+          visibleEntries.length > 0 && <PracticeQuestions key={JSON.stringify([search, questionFilter])} entries={visibleEntries} zh={zh}/>
         ) : <>
         <details className="material-help"><summary>{zh ? '内置专业知识' : 'Built-in technical reference'} ({technicalKnowledge.length})</summary>
           {technicalKnowledge.filter((entry) => [entry.title, entry.note, ...entry.terms].join(' ').toLowerCase().includes(search.trim().toLowerCase())).map((entry) =>
             <p key={entry.title}><strong>{entry.title}</strong><br />{entry.note}</p>)}
         </details>
-        <div className="library-questions">{visibleEntries.length === 0 && <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>}{visibleEntries.map(({ question, answer, status }) => {
+        <div className="library-questions">{visibleEntries.map(({ question, answer, status }) => {
           return <details className="bank-entry" key={question}>
           <summary>{question}<span>{filterLabels[status]}</span></summary>
           <label>{zh ? '英文答案' : 'English answer'}<textarea rows={4} data-bank-english={question} disabled={busy} value={answer?.english ?? ''} onChange={(e) => editAnswer(question, 'english', e.target.value)} /></label>

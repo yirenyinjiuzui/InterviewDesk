@@ -592,4 +592,52 @@ describe('Interview materials import retry', () => {
     } finally { store.close(); }
   });
 
+
+  it.each(['zh', 'en'] as const)('distinguishes a blank bank from a filtered-out practice list (%s)', async (lang) => {
+    const zh = lang === 'zh';
+    const labels = zh ? ['题库', '只看题目', '清除筛选', '题库还没有题目'] :
+      ['Questions', 'Questions only', 'Clear filters', 'The question bank is empty'];
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    const prepareBankAnswer = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel: vi.fn() });
+    const button = (name: string) => [...container.querySelectorAll('button')].find(b => b.textContent === name);
+    const click = async (name: string) => act(async () => button(name)!.click());
+    const mount = async (questions: string[]) => act(async () => root.render(<I18nProvider lang={lang}>
+      <InterviewLibraryPanel key={questions.length} library={{resumeName:'', resumeText:'', resumeSource:'', questions}}
+        sessions={[]} hasLegacyFile={false} {...callbacks} />
+      </I18nProvider>));
+    await mount([]);
+    await click(labels[0]);
+    expect(container.textContent).toContain(labels[3]);
+    await click(labels[1]);
+    expect(container.textContent).toContain(labels[3]);
+    expect(container.querySelector('.library-practice-questions')).toBeNull();
+    expect(button(labels[2])).toBeUndefined();
+    await click(labels[1]);
+    expect(container.querySelector('[data-library="questions"]')).not.toBeNull();
+
+    await mount(['Fictional database question']);
+    await click(labels[0]);
+    await click(labels[1]);
+    const search = container.querySelector<HTMLInputElement>('[data-library="search"]')!;
+    const filter = container.querySelector<HTMLSelectElement>('[data-library="question-filter"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'unmatched');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      filter.value = 'ready';
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.textContent).not.toContain(labels[3]);
+    expect(button(labels[2])).toBeDefined();
+    await click(labels[2]);
+    expect(search.value).toBe('');
+    expect(filter.value).toBe('all');
+    expect(document.activeElement).toBe(search);
+    expect(container.querySelector('.practice-question')?.textContent).toBe('Fictional database question');
+    expect(button(labels[2])).toBeUndefined();
+    expect(container.querySelector('[data-library="questions"]')).toBeNull();
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(prepareBankAnswer).not.toHaveBeenCalled();
+  });
 });
