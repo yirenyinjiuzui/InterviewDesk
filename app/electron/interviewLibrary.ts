@@ -34,6 +34,7 @@ export class InterviewLibraryStore {
       this.assertNoPartialInitialization();
       // Validate present columns before any schema migration can change the file.
       this.assertTextStorage();
+      this.assertHistoryUniqueConstraints();
       this.db.exec('CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), resume_name TEXT NOT NULL, resume_text TEXT NOT NULL, resume_source TEXT NOT NULL); CREATE TABLE IF NOT EXISTS questions (position INTEGER PRIMARY KEY, text TEXT NOT NULL);');
       this.db.exec('CREATE TABLE IF NOT EXISTS answer_history (question TEXT NOT NULL, material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL, PRIMARY KEY(question, material_key))');
       const columns = this.db.prepare('PRAGMA table_info(profile)').all().map((row) => row.name);
@@ -82,6 +83,17 @@ export class InterviewLibraryStore {
       if (conditions.length && this.db.prepare(`SELECT 1 FROM ${table} WHERE ${conditions.join(' OR ')} LIMIT 1`).get()) {
         throw invalidStoredText();
       }
+    }
+  }
+
+  private assertHistoryUniqueConstraints(): void {
+    // Archival uses INSERT OR REPLACE. An additional unique index (for
+    // example on question alone) can silently evict a different material
+    // version. Match the backup check before migration and under write lock.
+    if (this.db.prepare('PRAGMA index_list(answer_history)').all().some(
+      index => index.unique === 1 && index.origin !== 'pk'
+    )) {
+      throw new Error('历史答案表含额外唯一约束，已暂停操作以保留原答案。请备份后核对。 / Additional unique constraint in answer history; operation refused to preserve original answers. Back up and review.');
     }
   }
 
@@ -138,6 +150,7 @@ export class InterviewLibraryStore {
       // External modification between the preflight read and the write lock
       // must not be able to introduce a malformed value into archival.
       this.assertTextStorage();
+      this.assertHistoryUniqueConstraints();
       // An independently damaged or partially restored library may already
       // contain historical answers with no corresponding question. The cleanup
       // below is intentional only for questions removed by this save, never
