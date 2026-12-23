@@ -112,6 +112,105 @@ describe('Interview materials import retry', () => {
     }
   });
 
+  it.each([
+    ['zh', 'questions'], ['en', 'questions'], ['zh', 'english'], ['en', 'chinese'], ['en', 'pending'],
+    ['en', 'reverted-answer'], ['en', 'reverted-questions'], ['en', 'filter-only'],
+  ] as const)('guards unsaved question-bank drafts without material changes (%s/%s)', async (lang, mode) => {
+    const zh = lang === 'zh';
+    const current = { id: 'A', name: 'Fictional A', createdAt: 1, turns: [], resumeText: 'Fictional CV', jdText: 'Fictional JD' };
+    const question = 'Fictional question?', pending = 'Pending question?';
+    const saved = { english: 'Original synthetic answer.', chinese: '原始虚构回答。', materialKey: bankMaterialKey(current.resumeText, current.jdText) };
+    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: [question, pending], answers: { [question]: saved } };
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    const prepareBankAnswer = vi.fn(), llmCancel = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel });
+    await act(async () => root.render(<I18nProvider lang={lang}><InterviewLibraryPanel
+      library={library} current={current} sessions={[]} hasLegacyFile={false} {...callbacks}
+    /></I18nProvider>));
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!;
+    const keep = () => button(zh ? '继续编辑' : 'Keep editing');
+    const discard = () => button(zh ? '放弃未保存更改' : 'Discard unsaved changes');
+    await act(async () => button(zh ? '题库' : 'Questions').click());
+    const selector = mode.includes('questions') ? '[data-library="questions"]' :
+      mode === 'chinese' ? `[data-bank-chinese="${question}"]` :
+      mode === 'pending' ? `[data-bank-english="${pending}"]` : `[data-bank-english="${question}"]`;
+    const field = container.querySelector<HTMLTextAreaElement>(selector)!;
+    const original = field.value;
+    const value = mode.includes('questions') ? original + '\nNew fictional question?' : 'Synthetic new text';
+    const edit = async (text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    if (mode === 'filter-only') {
+      const search = container.querySelector<HTMLInputElement>('[data-library="search"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Fictional');
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    } else {
+      await edit(value);
+      if (mode.startsWith('reverted')) await edit(original);
+      // Ensure the edited textarea is visible/focusable, like a real expanded editor.
+      field.closest('details')!.open = true;
+      field.focus();
+    }
+    const esc = () => act(async () => { container.querySelector('dialog')!.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true })); });
+    if (mode === 'questions' || mode.startsWith('reverted') || mode === 'filter-only') {
+      await act(async () => button(zh ? '关闭' : 'Close').click());
+    } else await esc();
+    if (mode.startsWith('reverted') || mode === 'filter-only') {
+      expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+      expect(keep()).toBeUndefined();
+    } else {
+      expect(callbacks.onClose).not.toHaveBeenCalled();
+      expect(keep()).toBe(document.activeElement);
+      expect(field.value).toBe(value);
+      await esc();
+      expect(callbacks.onClose).not.toHaveBeenCalled();
+      await act(async () => keep().click());
+      expect(field.value).toBe(value);
+      expect(document.activeElement).toBe(field);
+      await esc();
+      await act(async () => discard().click());
+      expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+    }
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(prepareBankAnswer).not.toHaveBeenCalled();
+    expect(llmCancel).not.toHaveBeenCalled();
+  });
+
+  it('does not prompt for an already persisted preparation checkpoint', async () => {
+    const current = { id: 'A', name: 'Fictional A', createdAt: 1, turns: [], resumeText: 'Fictional CV', jdText: 'Fictional JD' };
+    const question = 'Fictional saved preparation?';
+    const answer = { english: 'Synthetic prepared answer.', chinese: '虚构准备回答。', materialKey: bankMaterialKey(current.resumeText, current.jdText) };
+    const store = new InterviewLibraryStore(join(dir, 'saved-preparation.sqlite'));
+    store.save({ questions: [question], answers: {} });
+    const onApply = vi.fn(), onClose = vi.fn();
+    const fakePrepare = vi.fn().mockResolvedValue(answer);
+    vi.stubGlobal('mc', { prepareBankAnswer: fakePrepare, llmCancel: vi.fn() });
+    const onSave = vi.fn(async (update: import('../shared/protocol').InterviewLibraryUpdate) => {
+      store.save(update);
+      render();
+    });
+    const render = () => root.render(<I18nProvider lang="en"><InterviewLibraryPanel
+      library={store.get()} current={current} sessions={[]} hasLegacyFile={false} onApply={onApply} onClose={onClose} onSave={onSave}
+    /></I18nProvider>);
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!;
+    try {
+      await act(async () => render());
+      await act(async () => button('Questions').click());
+      await act(async () => button('Prepare all answers').click());
+      expect(fakePrepare).toHaveBeenCalledTimes(1); // mock only
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(store.get().answers?.[question]).toEqual(answer);
+      await act(async () => button('Close').click());
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(button('Keep editing')).toBeUndefined();
+      expect(onApply).not.toHaveBeenCalled();
+    } finally { store.close(); }
+  });
+
   it('clears the error after a successful retry in the same panel, but not after cancellation', async () => {
     const bad = join(dir, 'legacy.txt');
     const good = join(dir, 'resume.txt');
