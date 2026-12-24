@@ -427,6 +427,118 @@ describe('Interview materials import retry', () => {
     expect(prepareBankAnswer).not.toHaveBeenCalled();
   });
 
+  it.each(['zh', 'en'] as const)('keeps unsaved manual answers when the same question is edited for another material (%s)', async (lang) => {
+    const zh = lang === 'zh';
+    const file = join(dir, 'cross-material-draft.sqlite');
+    const question = 'Synthetic shared question?';
+    const a = { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], resumeText: 'CV A', jdText: 'Role A' };
+    const b = { ...a, id: 'B', name: 'Synthetic B', jdText: 'Role B' };
+    const savedA = { english: 'Saved A answer.', chinese: '甲场已保存答案。', materialKey: bankMaterialKey(a.resumeText, a.jdText) };
+    const savedB = { english: 'Saved B answer.', chinese: '乙场已保存答案。', materialKey: bankMaterialKey(b.resumeText, b.jdText) };
+    let store = new InterviewLibraryStore(file);
+    const prepareBankAnswer = vi.fn(), llmCancel = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel });
+    const onSave = vi.fn(async (value: import('../shared/protocol').InterviewLibraryUpdate) => { store.save(value); });
+    const onApply = vi.fn().mockResolvedValue(undefined), onClose = vi.fn();
+    const mount = (current: typeof a) => act(async () => root.render(<I18nProvider lang={lang}><InterviewLibraryPanel
+      key={current.id} library={store.get()} current={current} sessions={[a, b]} hasLegacyFile={false}
+      onSave={onSave} onApply={onApply} onClose={onClose}/></I18nProvider>));
+    const click = (label: string) => act(async () => [...container.querySelectorAll('button')].find(el => el.textContent === label)!.click());
+    const editor = (which: string) => container.querySelector<HTMLTextAreaElement>(`[data-bank-${which}]`)!;
+    const edit = (field: HTMLTextAreaElement, text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const questions = () => click(zh ? '题库' : 'Questions');
+    const select = async (id: string) => {
+      await click(zh ? '简历与岗位' : 'Resume & job');
+      const field = container.querySelector<HTMLSelectElement>('select.session-select')!;
+      await act(async () => { field.value = id; field.dispatchEvent(new Event('change', { bubbles: true })); });
+      await questions();
+    };
+    try {
+      store.save({questions: [question], answers: {[question]: savedA}});
+      store.save({questions: [question], answers: {[question]: savedB}});
+      const before = store.get();
+      await mount(a); await questions();
+      await edit(editor('english'), 'Edited A answer.');
+      await edit(editor('chinese'), '甲场新草稿。');
+      await select('B');
+      expect.soft(editor('english').value).toBe(savedB.english);
+      expect.soft(editor('chinese').value).toBe(savedB.chinese);
+      const readOnly = [editor('english').readOnly, editor('chinese').readOnly];
+      expect.soft(container.querySelector('.bank-entry [role="status"]')?.textContent).toMatch(zh ? /未保存答案/ : /unsaved answer/);
+      // Simulate input defensively, including script-set text on a read-only field.
+      await edit(editor('english'), 'Attempted B answer.');
+      await select('A');
+      expect(editor('english').value).toBe('Edited A answer.');
+      expect(editor('chinese').value).toBe('甲场新草稿。');
+      expect(readOnly).toEqual([true, true]);
+      expect(store.get()).toEqual(before);
+      expect(onSave).not.toHaveBeenCalled();
+      await click(zh ? '保存并用于本场' : 'Save and use for this session');
+      expect(onClose).toHaveBeenCalledTimes(1);
+      store.close(); store = new InterviewLibraryStore(file);
+      expect(store.get().answers?.[question]).toEqual({...savedA, english:'Edited A answer.', chinese:'甲场新草稿。'});
+      expect(store.get().answerHistory?.[question]).toContainEqual(savedB);
+      // A fresh edit of B is now permitted and preserves A in history.
+      await mount(b); await questions();
+      expect(editor('english').readOnly).toBe(false);
+      await edit(editor('english'), 'Edited B answer.');
+      await click(zh ? '保存并用于本场' : 'Save and use for this session');
+      store.close(); store = new InterviewLibraryStore(file);
+      expect(store.get().answers?.[question]).toEqual({...savedB, english:'Edited B answer.'});
+      expect(store.get().answerHistory?.[question]).toContainEqual({...savedA, english:'Edited A answer.', chinese:'甲场新草稿。'});
+      expect(prepareBankAnswer).not.toHaveBeenCalled(); expect(llmCancel).not.toHaveBeenCalled();
+    } finally { store.close(); }
+  });
+
+  it('blocks only the path that could replace another material draft, while unrelated questions remain editable', async () => {
+    const a = { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], resumeText: 'CV A', jdText: 'Role A' };
+    const b = { ...a, id: 'B', name: 'Synthetic B', jdText: 'Role B' };
+    const question = 'Shared question', other = 'Independent question';
+    const saved = { english: 'Saved A answer.', chinese: '甲场已保存答案。', materialKey: bankMaterialKey(a.resumeText, a.jdText) };
+    const library = { resumeName: '', resumeText: '', resumeSource: '', questions: [question, other], answers: { [question]: saved } };
+    const prepareBankAnswer = vi.fn(), llmCancel = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel });
+    const callbacks = { onSave: vi.fn(), onApply: vi.fn(), onClose: vi.fn() };
+    await act(async () => root.render(<I18nProvider lang="en"><InterviewLibraryPanel library={library}
+      current={a} sessions={[a, b]} hasLegacyFile={false} {...callbacks}/></I18nProvider>));
+    const button = (label: string) => [...container.querySelectorAll('button')].find(el => el.textContent === label)!;
+    const click = (label: string) => act(async () => button(label).click());
+    const field = (q: string) => container.querySelector<HTMLTextAreaElement>(`[data-bank-english="${q}"]`)!;
+    const edit = (q: string, text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(q), text);
+      field(q).dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const select = async (id: string) => {
+      await click('Resume & job');
+      const el = container.querySelector<HTMLSelectElement>('select.session-select')!;
+      await act(async () => { el.value = id; el.dispatchEvent(new Event('change', { bubbles: true })); });
+      await click('Questions');
+    };
+    await click('Questions');
+    await edit(question, 'Edited A answer.');
+    await select('B');
+    expect.soft(button('Prepare all answers').disabled).toBe(true);
+    expect.soft(field(question).readOnly).toBe(true);
+    expect(field(other).readOnly).toBe(false);
+    await edit(other, 'Independent B draft.');
+    expect(field(other).value).toBe('Independent B draft.');
+    await select('A');
+    expect(field(question).value).toBe('Edited A answer.');
+    expect(field(question).readOnly).toBe(false);
+    // Explicitly revert A, then B's editor is no longer blocked.
+    await edit(question, saved.english);
+    await select('B');
+    expect(field(question).readOnly).toBe(false);
+    expect(field(other).value).toBe('Independent B draft.');
+    expect(button('Prepare all answers').disabled).toBe(false);
+    expect(callbacks.onSave).not.toHaveBeenCalled();
+    expect(callbacks.onApply).not.toHaveBeenCalled();
+    expect(prepareBankAnswer).not.toHaveBeenCalled(); expect(llmCancel).not.toHaveBeenCalled();
+  });
+
   it('draws one offline practice question from the filtered pool without repeating or revealing answers', async () => {
     const current = { id: 'practice', name: 'Synthetic practice', createdAt: 1, turns: [], resumeText: 'Synthetic CV', jdText: 'Synthetic role' };
     const materialKey = bankMaterialKey(current.resumeText, current.jdText);

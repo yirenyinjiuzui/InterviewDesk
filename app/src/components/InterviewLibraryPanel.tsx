@@ -51,15 +51,32 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   const [search, setSearch] = useState('');
   const [questionFilter, setQuestionFilter] = useState<'all' | 'ready' | 'outdated' | 'pending'>('all');
   const [answers, setAnswers] = useState<Record<string, InterviewBankAnswer>>(library.answers ?? {});
-  const manuallyEditedQuestions = useRef(new Set<string>());
+  const manuallyEditedQuestions = useRef(new Map<string, string>());
   const preparing = useRef(false);
   const preparationId = useRef('');
   const checkpointingAnswer = useRef(false);
   useEffect(() => () => { preparing.current = false; if (preparationId.current) window.mc.llmCancel(preparationId.current); }, []);
   const materialKey = bankMaterialKey(draft.resumeText, draft.jdText, info);
   const generalKey = generalBankKey(draft.resumeText, info);
-  const currentAnswer = (question: string, drafts = answers) =>
-    answerForMaterial({ answers: drafts, answerHistory: library.answerHistory }, question, materialKey, generalKey);
+  const currentAnswer = (question: string, drafts = answers) => {
+    // A manual draft occupies a single latest slot. Keep the saved latest
+    // visible for other materials even when it is temporarily shadowed.
+    const saved = library.answers && Object.hasOwn(library.answers, question) ? library.answers[question] : undefined;
+    const history = library.answerHistory && Object.hasOwn(library.answerHistory, question) ? library.answerHistory[question] : [];
+    return answerForMaterial({ answers: drafts,
+      answerHistory: { [question]: [...(saved ? [saved] : []), ...history] } }, question, materialKey, generalKey);
+  };
+  const hasUnsavedManualAnswer = (question: string) => {
+    if (!manuallyEditedQuestions.current.has(question) || !Object.hasOwn(answers, question)) return false;
+    const edited = answers[question];
+    const saved = answerForMaterial(library, question, edited.materialKey, manuallyEditedQuestions.current.get(question));
+    return edited.english !== (saved?.english ?? '') || edited.chinese !== (saved?.chinese ?? '');
+  };
+  const hasOtherMaterialDraft = (question: string) =>
+    hasUnsavedManualAnswer(question) && answers[question].materialKey !== materialKey;
+  const otherDraftMessage = zh
+    ? '此题有其他简历或岗位资料下的未保存答案。请先保存草稿，或切回原资料继续编辑。'
+    : 'This question has an unsaved answer for other materials. Save the draft first, or return to those materials to keep editing.';
   const questions = [...new Set(questionText.split('\n').map((q) => q.trim()).filter(Boolean))];
   const entries = questions.map((question) => {
     const answer = currentAnswer(question);
@@ -94,12 +111,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
   // Only manual answer edits can add unsaved work here. Preparation checkpoints
   // persist independently, and filter/practice state is not a draft.
   const questionDraftChanged = questionText !== library.questions.join('\n') ||
-    [...manuallyEditedQuestions.current].some(question => {
-      const edited = Object.hasOwn(answers, question) ? answers[question] : undefined;
-      if (!edited) return false;
-      const saved = answerForMaterial(library, question, edited.materialKey, generalKey);
-      return edited.english !== (saved?.english ?? '') || edited.chinese !== (saved?.chinese ?? '');
-    });
+    [...manuallyEditedQuestions.current.keys()].some(hasUnsavedManualAnswer);
   const [confirmDraftDiscard, setConfirmDraftDiscard] = useState(false);
   const keepEditingButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -204,11 +216,15 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     finally { saveInProgress.current = false; onExplicitSaveChange?.(false); setSaving(false); setBusy(false); }
   };
   const editAnswer = (question: string, field: 'english' | 'chinese', text: string) => {
-    manuallyEditedQuestions.current.add(question);
+    if (hasOtherMaterialDraft(question)) { setMessage(otherDraftMessage); return; }
+    manuallyEditedQuestions.current.set(question, generalKey);
     setAnswers((old) => ({ ...old,
       [question]: { english: currentAnswer(question, old)?.english ?? '', chinese: currentAnswer(question, old)?.chinese ?? '', [field]: text, materialKey } }));
   };
+  const preparationWouldReplaceDraft = entries.some(({ question, answer }) =>
+    hasOtherMaterialDraft(question) && (!answer || !validAnswerLanguages(answer.english, answer.chinese)));
   const prepareAll = async () => {
+    if (preparationWouldReplaceDraft) { setMessage(otherDraftMessage); return; }
     if (!checkLibraryIdentity()) return;
     preparing.current = true; setBusy(true); setMessage('');
     const next = { ...answers };
@@ -320,7 +336,8 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         {!questionsOnly && <>
         <p className="settings-hint">{zh ? '所有已保存问答自动参与匹配，无需选用。开启持续答后，命中题库直接显示答案；未命中则生成新答案。' : 'All saved answers are matched automatically. Enable continuous answers to reuse matches; other questions generate normally.'}</p>
         <p className="settings-hint">{zh ? '内置专业知识自动参考。可在面试前准备个人答案；更换 JD 后，标记为“需重新准备”的答案可重新准备。' : 'Technical references are used automatically. Optionally prepare personal answers before the interview and refresh outdated ones after changing the JD.'}</p>
-        <div className="library-actions"><button className="btn btn-sm" disabled={busy || !questions.length} onClick={() => void prepareAll()}>{zh ? '准备全部答案' : 'Prepare all answers'}</button>{busy && !saving && preparing.current && <button className="btn btn-sm" onClick={stopPreparation}>{zh ? '停止准备' : 'Stop preparation'}</button>}</div>
+        <div className="library-actions"><button className="btn btn-sm" disabled={busy || !questions.length || preparationWouldReplaceDraft} onClick={() => void prepareAll()}>{zh ? '准备全部答案' : 'Prepare all answers'}</button>{busy && !saving && preparing.current && <button className="btn btn-sm" onClick={stopPreparation}>{zh ? '停止准备' : 'Stop preparation'}</button>}</div>
+        {preparationWouldReplaceDraft && <p role="status" className="settings-hint">{otherDraftMessage}</p>}
         </>}
         <div className="library-actions">
           <button type="button" className="btn btn-sm" aria-pressed={questionsOnly} disabled={busy}
@@ -347,8 +364,9 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
         <div className="library-questions">{visibleEntries.length === 0 && <p className="settings-hint">{zh ? '没有符合条件的题目。' : 'No matching questions.'}</p>}{visibleEntries.map(({ question, answer, status }) => {
           return <details className="bank-entry" key={question}>
           <summary>{question}<span>{filterLabels[status]}</span></summary>
-          <label>{zh ? '英文答案' : 'English answer'}<textarea rows={4} data-bank-english={question} disabled={busy} value={answer?.english ?? ''} onChange={(e) => editAnswer(question, 'english', e.target.value)} /></label>
-          <label>{zh ? '中文翻译' : 'Chinese translation'}<textarea rows={4} data-bank-chinese={question} disabled={busy} value={answer?.chinese ?? ''} onChange={(e) => editAnswer(question, 'chinese', e.target.value)} /></label>
+          {hasOtherMaterialDraft(question) && <p role="status" className="settings-hint">{otherDraftMessage}</p>}
+          <label>{zh ? '英文答案' : 'English answer'}<textarea rows={4} data-bank-english={question} readOnly={hasOtherMaterialDraft(question)} disabled={busy} value={answer?.english ?? ''} onChange={(e) => editAnswer(question, 'english', e.target.value)} /></label>
+          <label>{zh ? '中文翻译' : 'Chinese translation'}<textarea rows={4} data-bank-chinese={question} readOnly={hasOtherMaterialDraft(question)} disabled={busy} value={answer?.chinese ?? ''} onChange={(e) => editAnswer(question, 'chinese', e.target.value)} /></label>
         </details>; })}</div>
         <details className="material-help"><summary>{zh ? '编辑题目（每行一道，中英文或等价问法可用 / 分隔）' : 'Edit questions (one per line; separate equivalent aliases with /)'}</summary><textarea disabled={busy} rows={6} data-library="questions" aria-label={zh ? '题库内容' : 'Question bank'} value={questionText} onChange={(e) => setQuestionText(e.target.value)} /></details>
         </>}
