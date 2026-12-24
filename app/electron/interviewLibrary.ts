@@ -110,10 +110,21 @@ export class InterviewLibraryStore {
     // Archival uses INSERT OR REPLACE. An additional unique index (for
     // example on question alone) can silently evict a different material
     // version. Match the backup check before migration and under write lock.
-    if (this.db.prepare('PRAGMA index_list(answer_history)').all().some(
-      index => index.unique === 1 && index.origin !== 'pk'
-    )) {
+    const indexes = this.db.prepare('PRAGMA index_list(answer_history)').all();
+    if (indexes.some(index => index.unique === 1 && index.origin !== 'pk')) {
       throw new Error('历史答案表含额外唯一约束，已暂停操作以保留原答案。请备份后核对。 / Additional unique constraint in answer history; operation refused to preserve original answers. Back up and review.');
+    }
+    // Question and material identities are case-sensitive in the library.
+    // A reconstructed NOCASE/RTRIM primary key may look structurally valid
+    // yet replace a different archived answer on the next ordinary save.
+    if (columns.length) {
+      const key = indexes.find(index => index.origin === 'pk');
+      const parts = key ? this.db.prepare('SELECT name, coll FROM pragma_index_xinfo(?) WHERE key=1 ORDER BY seqno').all(String(key.name)) : [];
+      if (parts.length !== 2 || parts.some((part, i) =>
+        part.name !== ['question', 'material_key'][i] || String(part.coll).toUpperCase() !== 'BINARY'
+      )) {
+        throw new Error('历史答案表主键排序规则异常，已暂停操作以保留原答案。请备份后核对。 / Invalid answer history key collation; operation refused to preserve original answers. Back up and review.');
+      }
     }
   }
 
@@ -219,8 +230,8 @@ export class InterviewLibraryStore {
       this.db.exec('DELETE FROM questions');
       const insert = this.db.prepare('INSERT INTO questions (position, text, english, chinese, material_key) VALUES (?, ?, ?, ?, ?)');
       questions.forEach((q, i) => insert.run(i, q, answers[q]?.english ?? '', answers[q]?.chinese ?? '', answers[q]?.materialKey ?? ''));
-      this.db.exec(`DELETE FROM answer_history WHERE question NOT IN (SELECT text FROM questions)
-        OR EXISTS (SELECT 1 FROM questions WHERE text = answer_history.question AND material_key = answer_history.material_key)`);
+      this.db.exec(`DELETE FROM answer_history WHERE question COLLATE BINARY NOT IN (SELECT text FROM questions)
+        OR EXISTS (SELECT 1 FROM questions WHERE text = answer_history.question COLLATE BINARY AND material_key = answer_history.material_key COLLATE BINARY)`);
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
     return this.get();

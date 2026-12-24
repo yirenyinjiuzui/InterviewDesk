@@ -307,3 +307,51 @@ it.each([
     expect(readdirSync(scratch)).toEqual([]);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
+
+it('rejects otherwise valid backup with case-insensitive history key before a restored save can lose case-distinct answers', () => {
+  const dir=mkdtempSync(join(tmpdir(),'meeting-library-collation-'));
+  const file=join(dir,'private-collation.sqlite');
+  const scratch=join(dir,'scratch');mkdirSync(scratch);
+  try {
+    const questions=['Synthetic Q','Synthetic q'];
+    const store=new InterviewLibraryStore(file);
+    try {store.save({questions,answers:{[questions[0]]:alpha,[questions[1]]:{...alpha,english:'PRIVATE OTHER ANSWER'}}});}
+    finally{store.close();}
+    const db=new DatabaseSync(file);
+    db.exec(`CREATE TABLE restored (question TEXT NOT NULL COLLATE NOCASE, material_key TEXT NOT NULL,
+      english TEXT NOT NULL, chinese TEXT NOT NULL, PRIMARY KEY(question, material_key));
+      INSERT INTO restored SELECT * FROM answer_history;
+      DROP TABLE answer_history; ALTER TABLE restored RENAME TO answer_history`);
+    expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');db.close();
+    const before=readFileSync(file);
+    const result=spawnSync(process.execPath,[cli,file],{encoding:'utf-8',env:{...process.env,TMPDIR:scratch,TEMP:scratch,TMP:scratch},timeout:15000});
+    expect(result.error).toBeUndefined();
+    expect.soft(result.status).toBe(1);
+    expect.soft(result.stderr).toMatch(/排序规则/);
+    expect(result.stdout+result.stderr).not.toMatch(/PRIVATE OTHER ANSWER|private-collation|Synthetic Q|Synthetic q/);
+    expect(readFileSync(file)).toEqual(before);
+    expect(readdirSync(scratch)).toEqual([]);
+  } finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+it('flags a case-different orphan even when the restored history column is case-insensitive but the primary key is binary',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'meeting-library-binary-key-'));
+  const file=join(dir,'fictional.sqlite');
+  try{
+    const store=new InterviewLibraryStore(file);
+    try{store.save({questions:['Synthetic Q'],answers:{'Synthetic Q':alpha}});}finally{store.close();}
+    const db=new DatabaseSync(file);
+    db.exec(`CREATE TABLE restored (question TEXT NOT NULL COLLATE NOCASE, material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL,
+       PRIMARY KEY(question COLLATE BINARY, material_key COLLATE BINARY));
+       DROP TABLE answer_history; ALTER TABLE restored RENAME TO answer_history`);
+    db.prepare('INSERT INTO answer_history VALUES(?,?,?,?)').run('Synthetic q',beta.materialKey,beta.english,beta.chinese);
+    expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');db.close();
+    const before=readFileSync(file);
+    const result=spawnSync(process.execPath,[cli,file],{encoding:'utf-8',timeout:15000});
+    expect(result.error).toBeUndefined();
+    expect.soft(result.status).toBe(1);
+    expect.soft(result.stderr).toMatch(/找不到对应题目/);
+    expect(readFileSync(file)).toEqual(before);
+    expect(result.stdout+result.stderr).not.toMatch(/Synthetic q|fictional\.sqlite/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
