@@ -622,3 +622,52 @@ it.each(['startup', 'live'] as const)('rejects a restored history primary key th
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+it.each(['startup', 'live'] as const)('refuses physically reordered history columns before archiving bilingual answers (%s)', mode => {
+  const {root,dir}=folder();
+  const file=join(dir,'reordered-history.sqlite');
+  let store: InterviewLibraryStore | undefined = new InterviewLibraryStore(file);
+  const question='Fictional reordered columns question?';
+  const [a,b,c]=['A','B','C'].map(materialKey=>({english:`Synthetic English ${materialKey}`,chinese:`虚构中文 ${materialKey}`,materialKey}));
+  try {
+    for (const answer of [a,b]) store.save({questions:[question],answers:{[question]:answer}});
+    if (mode==='startup') { store.close(); store=undefined; }
+    const restored=new DatabaseSync(file);
+    // A database reconstructed from a dump can retain its named values and
+    // correct composite primary key but put the languages in reverse order.
+    restored.exec(`CREATE TABLE reordered (question TEXT NOT NULL, material_key TEXT NOT NULL,
+      chinese TEXT NOT NULL, english TEXT NOT NULL, PRIMARY KEY(question,material_key));
+      INSERT INTO reordered (question,material_key,chinese,english) SELECT question,material_key,chinese,english FROM answer_history;
+      DROP TABLE answer_history; ALTER TABLE reordered RENAME TO answer_history`);
+    expect(restored.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');
+    restored.close();
+    const before=readFileSync(file);
+    let error: unknown;
+    try {
+      if (!store) store=new InterviewLibraryStore(file);
+      store.save({questions:[question],answers:{[question]:c}});
+    } catch(e) {error=e;}
+    const inspect=new DatabaseSync(file,{readOnly:true});
+    const archive=inspect.prepare('SELECT material_key AS materialKey,english,chinese FROM answer_history ORDER BY material_key').all();
+    const current=inspect.prepare('SELECT material_key AS materialKey,english,chinese FROM questions WHERE text=?').get(question);
+    inspect.close();
+    // Old code commits C and saves B with its English and Chinese swapped.
+    expect.soft(archive).toEqual([a]);
+    expect.soft(current).toEqual(b);
+    expect.soft(error).toBeInstanceOf(Error);
+    expect.soft(String(error)).toMatch(/字段顺序|column layout/i);
+    expect.soft(readFileSync(file).equals(before)).toBe(true);
+    if (mode==='startup') expect.soft(store===undefined).toBe(true);
+    store?.close(); store=undefined;
+    // Verify the ordinary schema still stores all three complete answers.
+    const validFile=join(dir,'valid-layout.sqlite');
+    store=new InterviewLibraryStore(validFile);
+    for (const answer of [a,b,c]) store.save({questions:[question],answers:{[question]:answer}});
+    store.close();store=undefined;
+    store=new InterviewLibraryStore(validFile);
+    expect(['A','B','C'].map(key=>answerForMaterial(store!.get(),question,key))).toEqual([a,b,c]);
+  } finally {
+    store?.close(); if(!resolve(dir).startsWith(root+sep))throw Error('invalid path');
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
