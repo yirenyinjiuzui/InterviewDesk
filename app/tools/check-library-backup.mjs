@@ -36,10 +36,19 @@ function checkLayout(db) {
     if (found.length !== required.length || !required.every(name => visible.has(name))) {
       throw new BackupCheckError('不是当前版本支持的题库结构；未修改或迁移副本。');
     }
-    if (table === 'answer_history' && db.prepare('PRAGMA index_list(answer_history)').all().some(index =>
-      index.unique === 1 && index.origin !== 'pk')) {
-      // INSERT OR REPLACE can remove a different material version if another unique constraint matches.
-      throw new BackupCheckError('历史答案表含额外唯一约束，可能覆盖其他资料版本；未修改副本。');
+    if (table === 'answer_history') {
+      const indexes = db.prepare('PRAGMA index_list(answer_history)').all();
+      if (indexes.some(index => index.unique === 1 && index.origin !== 'pk')) {
+        // INSERT OR REPLACE can remove a different material version if another unique constraint matches.
+        throw new BackupCheckError('历史答案表含额外唯一约束，可能覆盖其他资料版本；未修改副本。');
+      }
+      const key = indexes.find(index => index.origin === 'pk');
+      const parts = key ? db.prepare('SELECT name, coll FROM pragma_index_xinfo(?) WHERE key=1 ORDER BY seqno').all(key.name) : [];
+      if (parts.length !== 2 || parts.some((part, i) =>
+        part.name !== keys[i] || String(part.coll).toUpperCase() !== 'BINARY'
+      )) {
+        throw new BackupCheckError('历史答案表主键排序规则异常，可能覆盖不同题目或资料的答案；未修改副本。');
+      }
     }
     if (table === 'profile' && ['jd_name', 'jd_text', 'jd_source'].some(name =>
       found.find(col => col.name === name)?.dflt_value !== "''")) {
@@ -114,7 +123,7 @@ function check(file) {
       if (profile.total !== 1 || profile.initialized !== 1) {
         throw new BackupCheckError('没有唯一的初始化资料记录；不是有效的空题库。');
       }
-      const orphan = db.prepare('SELECT 1 FROM answer_history AS a WHERE a.question IS NULL OR a.question NOT IN (SELECT text FROM questions WHERE text IS NOT NULL) LIMIT 1');
+      const orphan = db.prepare('SELECT 1 FROM answer_history AS a WHERE a.question IS NULL OR a.question COLLATE BINARY NOT IN (SELECT text FROM questions WHERE text IS NOT NULL) LIMIT 1');
       if (orphan.get()) throw new BackupCheckError('发现找不到对应题目的历史答案；请保留副本以便进一步核对。');
       // Match the live store's protection before calling a restore copy safe.
       const conflict = db.prepare(`SELECT 1 FROM answer_history AS h JOIN questions AS q
