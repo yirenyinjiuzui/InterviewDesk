@@ -34,7 +34,7 @@ export class InterviewLibraryStore {
       this.assertNoPartialInitialization();
       // Validate present columns before any schema migration can change the file.
       this.assertTextStorage();
-      this.assertHistoryUniqueConstraints();
+      this.assertHistoryConstraints();
       this.db.exec('CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), resume_name TEXT NOT NULL, resume_text TEXT NOT NULL, resume_source TEXT NOT NULL); CREATE TABLE IF NOT EXISTS questions (position INTEGER PRIMARY KEY, text TEXT NOT NULL);');
       this.db.exec('CREATE TABLE IF NOT EXISTS answer_history (question TEXT NOT NULL, material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL, PRIMARY KEY(question, material_key))');
       const columns = this.db.prepare('PRAGMA table_info(profile)').all().map((row) => row.name);
@@ -86,7 +86,19 @@ export class InterviewLibraryStore {
     }
   }
 
-  private assertHistoryUniqueConstraints(): void {
+  private assertHistoryConstraints(): void {
+    // Match the read-only backup check: an existing history table must
+    // have the composite key that distinguishes each material version.
+    // A question-only primary key silently replaces prior role answers,
+    // even if SQLite quick_check passes and there are no extra indexes.
+    // A missing history table is normal in legacy databases before creation.
+    const columns = this.db.prepare('PRAGMA table_xinfo(answer_history)').all();
+    const primary = columns.filter(col => Number(col.pk) > 0).sort((a,b) => Number(a.pk) - Number(b.pk));
+    if (columns.length && (primary.length !== 2 || primary.some((col, i) =>
+      col.name !== ['question', 'material_key'][i] || col.hidden !== 0 || String(col.type).toUpperCase() !== 'TEXT'
+    ))) {
+      throw new Error('历史答案表主键定义异常，已暂停操作以保留原答案。请备份后核对。 / Invalid answer history primary key; operation refused to preserve original answers. Back up and review.');
+    }
     // Archival uses INSERT OR REPLACE. An additional unique index (for
     // example on question alone) can silently evict a different material
     // version. Match the backup check before migration and under write lock.
@@ -150,7 +162,7 @@ export class InterviewLibraryStore {
       // External modification between the preflight read and the write lock
       // must not be able to introduce a malformed value into archival.
       this.assertTextStorage();
-      this.assertHistoryUniqueConstraints();
+      this.assertHistoryConstraints();
       // An independently damaged or partially restored library may already
       // contain historical answers with no corresponding question. The cleanup
       // below is intentional only for questions removed by this save, never

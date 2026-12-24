@@ -571,3 +571,54 @@ it.each(['startup', 'live'] as const)('refuses a history layout that can erase a
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+it.each(['startup', 'live'] as const)('rejects a restored history primary key that collapses distinct material versions (%s)', mode => {
+  const {root, dir} = folder();
+  const file = join(dir, 'history-key.sqlite');
+  let store: InterviewLibraryStore | undefined = new InterviewLibraryStore(file);
+  const question = 'Fictional history key question?';
+  const [a,b,c] = ['A','B','C'].map(materialKey => ({
+    english: 'Synthetic answer ' + materialKey, chinese: '虚构答案 ' + materialKey, materialKey,
+  }));
+  try {
+    store.save({questions:[question], answers:{[question]:a}});
+    store.save({questions:[question], answers:{[question]:b}});
+    if (mode === 'startup') { store.close(); store=undefined; }
+    const db = new DatabaseSync(file);
+    // A structurally readable restored table may use the wrong primary key,
+    // without an extra unique index. Its two existing material answers fit.
+    db.exec(`CREATE TABLE damaged (question TEXT NOT NULL PRIMARY KEY,
+      material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL);
+      INSERT INTO damaged SELECT * FROM answer_history;
+      DROP TABLE answer_history; ALTER TABLE damaged RENAME TO answer_history`);
+    expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');
+    db.close();
+    const before = readFileSync(file);
+    let error: unknown;
+    try {
+      if (!store) store = new InterviewLibraryStore(file);
+      store.save({questions:[question], answers:{[question]:c}});
+    } catch (e) { error=e; }
+    const inspect = new DatabaseSync(file, {readOnly:true});
+    const history = inspect.prepare('SELECT material_key FROM answer_history ORDER BY material_key').all().map(row=>row.material_key);
+    const current = inspect.prepare('SELECT material_key FROM questions WHERE text=?').get(question)?.material_key;
+    inspect.close();
+    expect.soft({history,current}).toEqual({history:['A'],current:'B'});
+    expect.soft(error).toBeInstanceOf(Error);
+    expect.soft(String(error)).toMatch(/主键|primary key/i);
+    expect.soft(readFileSync(file).equals(before)).toBe(true);
+    if (mode === 'startup') expect.soft(store === undefined).toBe(true);
+    store?.close(); store=undefined;
+    // On a valid independently restored fixture, three versions still work.
+    const validFile = join(dir, 'valid.sqlite');
+    store = new InterviewLibraryStore(validFile);
+    for (const answer of [a,b,c]) store.save({questions:[question],answers:{[question]:answer}});
+    store.close(); store=undefined;
+    store=new InterviewLibraryStore(validFile);
+    expect(['A','B','C'].map(key=>answerForMaterial(store!.get(),question,key))).toEqual([a,b,c]);
+  } finally {
+    store?.close();
+    if (!resolve(dir).startsWith(root+sep)) throw Error('invalid path');
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
