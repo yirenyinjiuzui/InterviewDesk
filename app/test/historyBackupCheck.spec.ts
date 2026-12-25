@@ -153,3 +153,13 @@ it('does not accept malformed history with a matching checksum or malformed chec
   }
   expect(readFileSync(file)).toEqual(bytes);
 });
+
+it('refuses duplicate JSON members even with the correct original checksum, without reading out contents', () => {
+  const bytes = Buffer.from('{"sessions":[{"id":"A","name":"PRIVATE-FIRST","createdAt":1,"turns":[]}],"sessions":[{"id":"B","name":"PRIVATE-SECOND","createdAt":2,"turns":[]}],"currentId":"B"}');
+  writeFileSync(file, bytes);
+  const result = checkHistoryBackup([file, '--expect-sha256', createHash('sha256').update(bytes).digest('hex')]);
+  expect(result.exitCode).toBe(1);
+  expect(result.message).toContain('Original file unchanged');
+  expect(result.message).not.toContain('PRIVATE-');
+  expect(readFileSync(file)).toEqual(bytes);
+});

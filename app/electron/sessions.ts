@@ -84,6 +84,38 @@ function validMaterialSources(value: unknown): boolean {
   });
 }
 
+/** JSON.parse accepts repeated object members, keeping only the last value.
+ * A restored archive with two "sessions" members or repeated note fields
+ * would otherwise look valid and silently lose data on the next ordinary save.
+ * Scan only syntactically valid JSON (validated by JSON.parse first), track
+ * keys per object, and decode escaped keys using the same JSON semantics.
+ * There is no recursion or interpretation of text inside string values. */
+function hasDuplicateJsonMembers(text: string): boolean {
+  const objects: (Set<string> | undefined)[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '{') objects.push(new Set());
+    else if (c === '[') objects.push(undefined);
+    else if (c === '}' || c === ']') objects.pop();
+    else if (c === '"') {
+      const start = i++;
+      // Skip escaped characters, including escaped quotes and backslashes.
+      for (; i < text.length && text[i] !== '"'; i++) {
+        if (text[i] === '\\') i++;
+      }
+      const keys = objects[objects.length - 1];
+      if (!keys) continue;
+      let next = i + 1;
+      while (next < text.length && /[ \t\r\n]/.test(text[next])) next++;
+      if (text[next] !== ':') continue;
+      const key: string = JSON.parse(text.slice(start, i + 1));
+      if (keys.has(key)) return true;
+      keys.add(key);
+    }
+  }
+  return false;
+}
+
 /** Each renderer edit/delete targets a session ID, so ambiguous IDs are invalid
  * even when the JSON is otherwise readable. Display names and creation times
  * are also required by the session selector and library ordering. Never silently
@@ -148,7 +180,7 @@ export class SessionStore {
     } catch {
       throw new SessionHistoryReadError('json', this.filePath);
     }
-    if (!validSessionList(raw?.sessions)) {
+    if (hasDuplicateJsonMembers(text) || !validSessionList(raw?.sessions)) {
       throw new SessionHistoryReadError('structure', this.filePath);
     }
     this.lastRead = bytes;

@@ -424,3 +424,32 @@ it('round trips local manual review notes per session and refuses malformed back
   expect(() => store.save(empty)).toThrow();
   expect(readFileSync(file)).toEqual(bytes);
 });
+
+it.each([
+  ['duplicate sessions', '{"sessions":[{"id":"A","name":"Fictional A","createdAt":1,"turns":[]}],"sessions":[{"id":"B","name":"Fictional B","createdAt":2,"turns":[]}],"currentId":"B"}'],
+  ['duplicate saved note', '{"sessions":[{"id":"A","name":"Fictional A","createdAt":1,"turns":[],"reviewNote":"first synthetic note","reviewNote":"second synthetic note"}],"currentId":"A"}'],
+  ['escaped duplicate material key', String.raw`{"sessions":[{"id":"A","name":"Fictional A","createdAt":1,"turns":[],"jdText":"first synthetic JD","jd\u0054ext":"second synthetic JD"}],"currentId":"A"}`],
+  ['duplicate in nested provenance', '{"sessions":[{"id":"A","name":"Fictional A","createdAt":1,"turns":[],"materialSources":{"resume":{"sessionName":"Fictional original","sessionName":"Fictional duplicate","copiedAt":1}}}],"currentId":"A"}'],
+  ['duplicate transcript text', '{"sessions":[{"id":"A","name":"Fictional A","createdAt":1,"turns":[],"segments":[{"text":"first synthetic segment","text":"second synthetic segment"}]}],"currentId":"A"}'],
+] as const)('refuses an ambiguous JSON backup instead of discarding an earlier value (%s)', (_name, raw) => {
+  writeFileSync(file, raw);
+  const store = new SessionStore(file);
+  // An otherwise valid JSON.parse result would silently contain just the last occurrence.
+  expect(() => store.loadForRenderer()).toThrow(/session history/i);
+  expect(() => store.save(empty)).toThrow();
+  expect(readFileSync(file, 'utf8')).toBe(raw);
+});
+
+it('accepts repeated property names in separate objects and JSON-looking material text', () => {
+  const h = { sessions: [
+    { id: 'A', name: 'Fictional A', createdAt: 1, turns: [], reviewNote: '{"note":"one","note":"two"} \\ "text": { [ ] }',
+      segments: [{ id: 1, startTs: 1, endTs: 2, text: 'a { "foo": 1 }' }, { id: 2, startTs: 2, endTs: 3, text: 'b \\ "foo": 2' }] },
+    { id: 'B', name: 'Fictional B', createdAt: 2, turns: [], reviewNote: 'same property names in a separate object' },
+  ], currentId: 'A' };
+  const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(h, null, 2).replace(/\n/g, '\r\n'))]);
+  writeFileSync(file, bytes);
+  const store = new SessionStore(file);
+  expect(store.load()).toEqual(h);
+  store.save(h);
+  expect(new SessionStore(file).load()).toEqual(h);
+});
