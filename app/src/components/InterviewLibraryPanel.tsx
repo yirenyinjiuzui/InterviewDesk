@@ -185,7 +185,23 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
             : 'Complete both English and Chinese before replacing this saved answer. The original was kept: ' + question);
         }
         if (answer?.english.trim() && answer.chinese.trim() && (answer.english !== original?.english || answer.chinese !== original?.chinese)) {
-          savedAnswers[question] = parseBankAnswer(bankAnswerText(answer, 'english'), answer.materialKey);
+          // The manual editor already separates the two languages. Running its
+          // content through the generated-answer splitter can discard literal
+          // headings such as "Notes:" or "Chinese translation:" without warning.
+          if (manuallyEditedQuestions.current.has(question)) {
+            const english = answer.english.trim(), chinese = answer.chinese.trim();
+            // A bare language heading is not an answer. Ignore a leading
+            // label for validation only, never remove it from stored text.
+            const englishBody = english.replace(/^\s*[*#【]*(?:英文答案|English answer|Answer in English)\s*[:：】][*\s]*/i, '');
+            const chineseBody = chinese.replace(/^\s*[*#【]*(?:中文翻译|中文译文|Chinese translation)\s*[:：】][*\s]*/i, '');
+            if (!validAnswerLanguages(englishBody, chineseBody)) {
+              throw new Error(zh ? '请在英文答案和中文翻译中分别填写对应语言后重试。'
+                : 'Enter the corresponding language in each answer field and retry.');
+            }
+            savedAnswers[question] = { ...answer, english, chinese };
+          } else {
+            savedAnswers[question] = parseBankAnswer(bankAnswerText(answer, 'english'), answer.materialKey);
+          }
         }
       }
       const value = { ...draft, questions, answers: savedAnswers };
