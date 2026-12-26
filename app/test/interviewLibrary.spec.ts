@@ -419,3 +419,109 @@ it.each(['latest', 'history', 'checkpoint'] as const)('protects complete answer 
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+const restoredTextCases = [
+  ['profile', 'resume_text', 'id=1'],
+  ['profile', 'jd_text', 'id=1'],
+  ['questions', 'text', 'position=0'],
+  ['questions', 'english', 'position=0'],
+  ['questions', 'chinese', 'position=0'],
+  ['questions', 'material_key', 'position=0'],
+  ['answer_history', 'english', "material_key='A'"],
+  ['answer_history', 'chinese', "material_key='A'"],
+  ['answer_history', 'material_key', "material_key='A'"],
+] as const;
+it.each(restoredTextCases)('preserves malformed restored text in %s.%s at startup and while saving', (table,column,where) => {
+  const {root,dir}=folder();
+  const file=join(dir,'restored-text.sqlite');
+  const q='Synthetic question?';
+  const a={english:'Fictional answer A',chinese:'虚构甲',materialKey:'A'};
+  const b={english:'Fictional answer B',chinese:'虚构乙',materialKey:'B'};
+  let store: InterviewLibraryStore | undefined = new InterviewLibraryStore(file);
+  let reopened: InterviewLibraryStore | undefined;
+  try {
+    store.save({...store.get(),resumeName:'CV',resumeText:'Synthetic CV',jdText:'Synthetic role',
+      questions:[q],answers:{[q]:a}});
+    store.save({questions:[q],answers:{[q]:b}});
+    const valid=store.get();
+    const db=new DatabaseSync(file);
+    const raw=Buffer.from('虚构二进制资料');
+    try {
+      db.prepare(`UPDATE ${table} SET ${column}=? WHERE ${where}`).run(raw);
+      expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');
+      expect(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE typeof(${column})='blob'`).get()).toHaveProperty('n',1);
+    } finally {db.close();}
+    const before=readFileSync(file);
+    // A live instance must not turn the malformed value into comma-separated
+    // decimal bytes and then overwrite the original during an ordinary save.
+    expect.soft(()=>store!.get()).toThrow(/invalid stored text|存储文本异常/i);
+    expect.soft(()=>store!.save({...valid,resumeName:'Edited fictional CV'})).toThrow(/invalid stored text|存储文本异常/i);
+    expect.soft(readFileSync(file)).toEqual(before);
+    store.close(); store=undefined;
+    // Startup follows the same refusal path, before creating/migrating tables.
+    expect.soft(()=>{reopened=new InterviewLibraryStore(file);}).toThrow(/invalid stored text|存储文本异常/i);
+    expect(readFileSync(file)).toEqual(before);
+  } finally {
+    reopened?.close();store?.close();
+    if(!resolve(dir).startsWith(root+sep))throw Error('invalid path');
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+it.each(['blob','null'])('rejects malformed %s before migrating a legacy database, but opens valid old text', (kind) => {
+  const {root,dir}=folder();
+  const file=join(dir,'legacy-text.sqlite');
+  let store:InterviewLibraryStore|undefined;
+  try {
+    const db=new DatabaseSync(file);
+    db.exec("CREATE TABLE profile (id INTEGER PRIMARY KEY,resume_name TEXT,resume_text TEXT,resume_source TEXT); INSERT INTO profile VALUES(1,'Legacy','old','legacy'); CREATE TABLE questions(position INTEGER PRIMARY KEY,text TEXT); INSERT INTO questions VALUES(0,'Synthetic question?')");
+    db.prepare('UPDATE profile SET resume_text=?').run(kind === 'blob' ? Buffer.from('虚构旧简历') : null);
+    db.close();
+    const bytes=readFileSync(file);
+    expect.soft(()=>{store=new InterviewLibraryStore(file);}).toThrow(/invalid stored text|存储文本异常/i);
+    expect(readFileSync(file)).toEqual(bytes);
+    const repaired=new DatabaseSync(file);
+    repaired.prepare('UPDATE profile SET resume_text=?').run('虚构旧简历');
+    repaired.close();
+    store=new InterviewLibraryStore(file);
+    expect(store.get()).toMatchObject({resumeText:'虚构旧简历',questions:['Synthetic question?'],jdText:''});
+  } finally {
+    store?.close();
+    if(!resolve(dir).startsWith(root+sep))throw Error('invalid path');
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+
+it('rechecks text storage under the write lock if a preflight snapshot became stale', () => {
+  const {root,dir}=folder();
+  const file=join(dir,'stale-snapshot.sqlite');
+  const store=new InterviewLibraryStore(file);
+  const q='Synthetic question?';
+  const a={english:'Fictional role A',chinese:'虚构甲',materialKey:'A'};
+  let damagedBytes:Buffer|undefined;
+  try {
+    store.save({questions:[q], answers:{[q]:a}});
+    const valid=store.get();
+    const realGet=store.get.bind(store);
+    // Simulate a cooperating second connection changing a row at the exact
+    // boundary between the real read and the store acquiring its write lock.
+    store.get=()=>{
+      const snapshot=realGet();
+      if (!damagedBytes) {
+        const db=new DatabaseSync(file);
+        db.prepare('UPDATE questions SET english=? WHERE position=0').run(Buffer.from('Fictional external BLOB'));
+        db.close();
+        damagedBytes=readFileSync(file);
+      }
+      return snapshot;
+    };
+    expect.soft(()=>store.save({...valid,resumeName:'Fictional edit'})).toThrow(/invalid stored text|存储文本异常/i);
+    expect(damagedBytes).toBeDefined();
+    expect(readFileSync(file)).toEqual(damagedBytes);
+  } finally {
+    store.close();
+    if(!resolve(dir).startsWith(root+sep))throw Error('invalid path');
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
