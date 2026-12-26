@@ -7,7 +7,7 @@ import { ReviewTranscriptSearch } from './ReviewTranscriptSearch';
 
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
 const dateLabel = (session: StoredSession, zh: boolean) => formatReviewTime(session.createdAt, zh, true);
-const hasReview = (s: StoredSession) => sessionWorkspace(s) === 'interview' && (!!s.segments?.length || !!s.reviewNote?.trim());
+export const hasReview = (s: StoredSession) => sessionWorkspace(s) === 'interview' && (!!s.segments?.length || !!s.reviewNote?.trim());
 function matchingHistory(sessions: StoredSession[], query: string, day: string, zh: boolean, scope: 'name' | 'notes') {
   const needle = normalize(query);
   return sessions.filter(s => hasReview(s) &&

@@ -3,6 +3,7 @@ import { isLikelyQuestion, isOnlySmalltalk } from './textHeuristics';
 
 export interface InterviewQuestionState {
   block?: TranscriptSegment;
+  /** A candidate reply separates the next turn, but cannot cancel this question. */
   closed?: boolean;
   editedText?: string;
   handledKey?: string;
@@ -39,6 +40,12 @@ function isScreenCheckOnly(text: string): boolean {
 }
 
 export const QUESTION_SETTLE_MS = 1100;
+
+/** Keep the original grace period while the system channel is still speaking. */
+export function dispatchDelayMs(question: string, interviewerGraceMs: number): number {
+  if (interviewerGraceMs) return QUESTION_SETTLE_MS + interviewerGraceMs;
+  return /[?？]$/u.test(question.trim()) ? 450 : 700;
+}
 
 function isQualifier(text: string): boolean {
   return /^(?:重点|尤其|具体来说|特别是|specifically\b|in particular\b|with\b)/i.test(text.trim());
@@ -82,7 +89,7 @@ export function markQuestionHandled(state: InterviewQuestionState, text: string)
 }
 
 export function autoQuestion(state: InterviewQuestionState): string | undefined {
-  if (!state.block || state.closed || state.editedText !== undefined || state.handledKey === questionKey(state)) return;
+  if (!state.block || state.block.speaker === 'me' || state.editedText !== undefined || state.handledKey === questionKey(state)) return;
   return isLikelyQuestion(state.block.text) ? state.block.text : undefined;
 }
 
