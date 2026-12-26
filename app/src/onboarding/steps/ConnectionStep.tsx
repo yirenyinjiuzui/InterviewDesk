@@ -13,9 +13,10 @@
  * buttons here), so a result survives a wizard restart. 重新测试 runs against the
  * STORED key — the plaintext is long gone by then, which is the point.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { LoopbackCapture } from '../../audio/loopbackCapture';
-import { MicCapture, listMics } from '../../audio/micCapture';
+import { useCallback, useEffect, useState } from 'react';
+import { captureKindForPlatform } from '../../../shared/platform';
+import { LocalAudioCheck } from '../../components/LocalAudioCheck';
+import { listMics } from '../../audio/micCapture';
 import { planDefinition, type KeySlot, type PlanSlot } from '../../../shared/onboardingPlans';
 import { storedKeyTest, targetFromPreset } from '../../../shared/providerTestRequests';
 import { ConnectionResult } from '../../components/providers/ConnectionResult';
@@ -30,31 +31,6 @@ import type {
   UiLang,
 } from '../../../shared/protocol';
 import type { SetupDict } from '../i18n';
-
-/** ~-48 dBFS: quiet room noise stays below, any real playback rises above */
-const SILENCE_RMS = 0.004;
-/** how long after the last loud frame we still call it 「检测正常」 */
-const LOUD_WINDOW_MS = 2500;
-const TICK_MS = 120;
-
-type AudioState = 'idle' | 'running' | 'ok' | 'silent' | 'no-device' | 'failed';
-
-/** rms -> 0..1 bar fill on a -60 dBFS..0 dBFS scale */
-function levelBar(rms: number): number {
-  if (rms <= 0) return 0;
-  const db = 20 * Math.log10(rms);
-  return Math.min(1, Math.max(0, (db + 60) / 60));
-}
-
-function rmsOf(buf: ArrayBuffer): number {
-  const pcm = new Float32Array(buf);
-  if (pcm.length === 0) return 0;
-  let sum = 0;
-  for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
-  return Math.sqrt(sum / pcm.length);
-}
-
-const NO_DEVICE_RE = /no audio track|NotFoundError|Requested device not found|NotAllowedError/i;
 
 /** one provider row in the 服务连接测试 card */
 interface ProviderRow extends PlanSlot {
@@ -102,6 +78,8 @@ export interface ConnectionStepProps {
   savedUntested: KeySlot[];
   audioOk: boolean;
   onAudioOk: (ok: boolean) => void;
+  micOk: boolean;
+  onMicOk: (ok: boolean) => void;
   micEnabled: boolean;
   onMicEnabled: (on: boolean) => void;
   micDeviceId: string;
@@ -120,6 +98,8 @@ export function ConnectionStep({
   savedUntested,
   audioOk,
   onAudioOk,
+  micOk,
+  onMicOk,
   micEnabled,
   onMicEnabled,
   micDeviceId,
@@ -127,14 +107,9 @@ export function ConnectionStep({
   themDeviceId,
   onThemDeviceId,
 }: ConnectionStepProps) {
-  const isMac = platform === 'darwin';
-  const [state, setState] = useState<AudioState>('idle');
-  const [running, setRunning] = useState(false);
-  const [level, setLevel] = useState(0);
-  const [detail, setDetail] = useState<string | null>(null);
+  const source = captureKindForPlatform(platform);
+  const inputMode = source === 'input';
   const [devices, setDevices] = useState<{ deviceId: string; label: string }[]>([]);
-  const [micLevel, setMicLevel] = useState(0);
-  const [micError, setMicError] = useState<string | null>(null);
   /** slot whose 重新测试 is in flight */
   const [testing, setTesting] = useState<KeySlot | null>(null);
   /** verdicts produced in THIS step (step 3's live in settings.verification) */
@@ -142,13 +117,6 @@ export function ConnectionStep({
     Partial<Record<KeySlot, { result: ProviderTestResult; at: number }>>
   >({});
   const [testError, setTestError] = useState<string | null>(null);
-
-  const captureRef = useRef<LoopbackCapture | MicCapture | null>(null);
-  const micRef = useRef<MicCapture | null>(null);
-  const levelRef = useRef(0);
-  const micLevelRef = useRef(0);
-  const lastLoudRef = useRef(0);
-  const runningRef = useRef(false);
 
   const refreshDevices = useCallback(() => {
     void listMics()
@@ -159,111 +127,6 @@ export function ConnectionStep({
   useEffect(() => {
     refreshDevices();
   }, [refreshDevices]);
-
-  // meter/state ticker: the PCM callback only touches refs, React state is
-  // refreshed here so a 16 kHz stream cannot flood the reconciler
-  useEffect(() => {
-    const id = setInterval(() => {
-      setLevel(levelBar(levelRef.current));
-      setMicLevel(levelBar(micLevelRef.current));
-      levelRef.current *= 0.7;
-      micLevelRef.current *= 0.7;
-      if (!runningRef.current) return;
-      const loud = Date.now() - lastLoudRef.current < LOUD_WINDOW_MS;
-      setState(loud ? 'ok' : 'silent');
-      if (loud) onAudioOk(true);
-    }, TICK_MS);
-    return () => clearInterval(id);
-  }, [onAudioOk]);
-
-  const stopTest = useCallback(async () => {
-    runningRef.current = false;
-    setRunning(false);
-    const cap = captureRef.current;
-    captureRef.current = null;
-    await cap?.stop();
-    setState((s) => (s === 'running' || s === 'ok' || s === 'silent' ? 'idle' : s));
-  }, []);
-
-  // release the device when the wizard moves on or the window closes
-  useEffect(() => {
-    return () => {
-      runningRef.current = false;
-      void captureRef.current?.stop();
-      captureRef.current = null;
-      void micRef.current?.stop();
-      micRef.current = null;
-    };
-  }, []);
-
-  const onPcm = useCallback((buf: ArrayBuffer) => {
-    const rms = rmsOf(buf);
-    levelRef.current = Math.max(levelRef.current, rms);
-    if (rms > SILENCE_RMS) lastLoudRef.current = Date.now();
-  }, []);
-
-  const startTest = useCallback(async () => {
-    await stopTest();
-    setDetail(null);
-    setState('running');
-    lastLoudRef.current = 0;
-    try {
-      if (isMac) {
-        const cap = new MicCapture();
-        // no echo cancellation / AGC: we want the raw level of the device
-        await cap.start(themDeviceId || undefined, onPcm, { audioProcessing: false });
-        captureRef.current = cap;
-      } else {
-        const cap = new LoopbackCapture();
-        await cap.start(onPcm);
-        captureRef.current = cap;
-      }
-      runningRef.current = true;
-      setRunning(true);
-      refreshDevices();
-    } catch (e) {
-      const msg = (e as Error).message;
-      runningRef.current = false;
-      setRunning(false);
-      captureRef.current = null;
-      setDetail(msg);
-      setState(NO_DEVICE_RE.test(msg) ? 'no-device' : 'failed');
-    }
-  }, [isMac, onPcm, refreshDevices, stopTest, themDeviceId]);
-
-  // microphone preview: only alive while 「启用麦克风」 is selected
-  useEffect(() => {
-    let cancelled = false;
-    if (!micEnabled) {
-      void micRef.current?.stop();
-      micRef.current = null;
-      micLevelRef.current = 0;
-      setMicError(null);
-      return;
-    }
-    void (async () => {
-      await micRef.current?.stop();
-      micRef.current = null;
-      const cap = new MicCapture();
-      try {
-        await cap.start(micDeviceId || undefined, (buf) => {
-          micLevelRef.current = Math.max(micLevelRef.current, rmsOf(buf));
-        });
-        if (cancelled) {
-          await cap.stop();
-          return;
-        }
-        micRef.current = cap;
-        setMicError(null);
-        refreshDevices();
-      } catch (e) {
-        if (!cancelled) setMicError(t.connection.micPermissionFail((e as Error).message));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [micEnabled, micDeviceId, refreshDevices, t]);
 
   const def = planDefinition(plan);
   const asrKey = def.asr ? slotState(settings, def.asr.slot) : null;
@@ -317,18 +180,6 @@ export function ConnectionStep({
     }
   };
 
-  const stateLabel: Record<AudioState, string> = {
-    idle: t.connection.stateIdle,
-    running: t.connection.stateRunning,
-    ok: t.connection.stateOk,
-    silent: t.connection.stateSilent,
-    'no-device': t.connection.stateNoDevice,
-    failed: t.connection.stateFail,
-  };
-  const stateTag =
-    state === 'ok' ? 'tag tag-ok' : state === 'idle' || state === 'running' ? 'tag' : 'tag tag-beta';
-  const showHelp = state === 'silent' || state === 'no-device' || state === 'failed';
-
   const row = (
     key: string,
     kind: 'ok' | 'todo' | 'na',
@@ -346,19 +197,20 @@ export function ConnectionStep({
     <div>
       <h1 className="setup-h1">{t.connection.title}</h1>
       <p className="setup-sub">{t.connection.subtitle}</p>
+      <p className="key-hint">{t.connection.checkHint}</p>
 
       <section className="setup-card">
         <div className="key-card-head">
           <div className="setup-card-title">
-            {isMac ? t.connection.macTitle : t.connection.audioTitle}
+            {inputMode ? t.connection.macTitle : t.connection.audioTitle}
           </div>
-          <span className={stateTag}>{stateLabel[state]}</span>
+          <span className="tag">{t.common.optional}</span>
         </div>
         <p style={{ color: 'var(--text-body)', fontSize: 13 }}>
-          {isMac ? t.connection.macHint : t.connection.audioIntro}
+          {inputMode ? t.connection.macHint : t.connection.audioIntro}
         </p>
 
-        {isMac && (
+        {inputMode && (
           <div className="setup-field">
             <span className="setup-field-label">{t.connection.macDevice}</span>
             <select
@@ -376,42 +228,8 @@ export function ConnectionStep({
           </div>
         )}
 
-        <div className="meter-row">
-          <span className="meter-label">{t.connection.level}</span>
-          <div className="meter">
-            <div className="meter-fill" style={{ width: `${Math.round(level * 100)}%` }} />
-          </div>
-        </div>
-
-        <div className="key-actions" style={{ marginTop: 12 }}>
-          {running ? (
-            <>
-              <button className="btn" onClick={() => void stopTest()}>
-                {t.connection.stopTest}
-              </button>
-              <button className="btn btn-sm" onClick={() => void startTest()}>
-                {t.connection.retest}
-              </button>
-            </>
-          ) : (
-            <button className="btn btn-primary" onClick={() => void startTest()}>
-              {state === 'idle' ? t.connection.startTest : t.connection.retest}
-            </button>
-          )}
-        </div>
-
-        {detail && <div className="key-notice key-notice-err">{detail}</div>}
-
-        {showHelp && (
-          <div className="key-tutorial">
-            <div className="key-section-title">{t.connection.helpTitle}</div>
-            <ol>
-              {t.connection.help.map((h) => (
-                <li key={h}>{h}</li>
-              ))}
-            </ol>
-          </div>
-        )}
+        <LocalAudioCheck lang={lang} source={source} deviceId={themDeviceId}
+          onVerified={onAudioOk} onReady={refreshDevices} showHelp />
       </section>
 
       <section className="setup-card">
@@ -446,13 +264,8 @@ export function ConnectionStep({
                 ))}
               </select>
             </div>
-            <div className="meter-row">
-              <span className="meter-label">{t.connection.level}</span>
-              <div className="meter">
-                <div className="meter-fill" style={{ width: `${Math.round(micLevel * 100)}%` }} />
-              </div>
-            </div>
-            {micError && <div className="key-notice key-notice-err">{micError}</div>}
+            <LocalAudioCheck lang={lang} source="mic" deviceId={micDeviceId}
+              onVerified={onMicOk} onReady={refreshDevices} />
           </>
         )}
         <div className="key-hint">{t.connection.micHint}</div>
@@ -543,15 +356,15 @@ export function ConnectionStep({
             : row('llm', 'na', t.connection.rowLlmKey, t.connection.notNeeded)}
           {row(
             'audio',
-            audioOk ? 'ok' : 'todo',
+            audioOk ? 'ok' : 'na',
             t.connection.rowAudio,
-            audioOk ? t.connection.stateOk : stateLabel[state],
+            audioOk ? t.connection.stateOk : t.connection.audioUnverified,
           )}
           {row(
             'mic',
-            micEnabled ? 'ok' : 'na',
+            micEnabled && micOk ? 'ok' : 'na',
             t.connection.rowMic,
-            micEnabled ? t.connection.enabled : t.connection.disabled,
+            !micEnabled ? t.connection.disabled : micOk ? t.connection.stateOk : t.connection.audioUnverified,
           )}
           {row('vision', 'na', t.connection.rowVision, t.connection.visionUnset)}
           {row(

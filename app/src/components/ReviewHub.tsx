@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { StoredSession } from '../../shared/protocol';
+import { sessionWorkspace } from '../../shared/workspaces';
 import { useT } from '../i18n';
 import { ReviewHistory, hasReview } from './ReviewHistory';
+import { ReviewQuestions } from './ReviewQuestions';
 import { ReviewTranscriptExport } from './ReviewTranscriptExport';
 import { ReviewTranscriptSearch } from './ReviewTranscriptSearch';
 
@@ -44,6 +46,7 @@ export function ReviewHub({ sessions, session, recording, hasDraft, children }: 
         {session && transcript ? <ReviewTranscriptSearch session={session} recording={false}/> : unavailable(zh ? '搜索转录' : 'Search transcript')}
         {session && (transcript || session.reviewNote || hasDraft) ? children : unavailable(zh ? '个人笔记' : 'Personal notes')}
       </div>
+      {session && sessionWorkspace(session) === 'interview' && <ReviewQuestions key={session.id} session={session}/>}
       {!transcript && <p className="settings-hint">{zh ? '本场暂无转录，可在历史查找中查看已保存的场次。' : 'No transcript for this session. Find saved sessions in history.'}</p>}
     </dialog>}
   </>;
