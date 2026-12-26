@@ -79,6 +79,34 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  const partial=(text,speaker='them')=>emit({kind:'partial',text,speaker});
  const answers=()=>calls.filter(c=>!c.body.messages[0].content.includes('备忘维护器'));
  const current=()=>ev('document.querySelector("#current-interview-question").value');
+ // Keep track of the fake devices to verify local checks release them without ASR.
+ await ev(`(() => {
+   const devices = navigator.mediaDevices;
+   const get = devices.getUserMedia.bind(devices);
+   window.testTracks = [];
+   devices.getUserMedia = async constraints => {
+     const stream = await get(constraints);
+     window.testTracks.push(...stream.getAudioTracks());
+     return stream;
+   };
+   devices.getDisplayMedia = () => devices.getUserMedia({audio:true});
+   window.__mcOpenSettings();
+ })()`);
+ const liveTracks = () => ev('window.testTracks.filter(t => t.readyState === "live").length');
+ await wait(()=>ev('document.querySelectorAll(".settings-row meter").length === 2'));
+ assert.equal(await liveTracks(),0,'settings does not implicitly capture');
+ for (const label of ['电脑声音','麦克风']) {
+   await ev(`document.querySelector('button[aria-label="${label} · 开始检测"]').click()`);
+ }
+ await wait(async()=>await liveTracks()===2);
+ await wait(()=>ev('[...document.querySelectorAll(".settings-row meter")].every(m=>m.value>0)'));
+ await ev('window.testTracks.at(-1).dispatchEvent(new Event("ended"))');
+ await wait(()=>ev('document.querySelector(".settings").innerText.includes("采集已中断")'));
+ assert.equal(await liveTracks(),1);
+ await ev('document.querySelector(".settings-actions button:last-child").click()');
+ await wait(async()=>await liveTracks()===0);
+ assert.equal(recognitionTasks.length,0,'local device checks never open recognition sockets');
+ assert.equal(answers().length,0);
  assert.equal(await ev('document.querySelector(".current-question").open'),false,'question editor starts collapsed');
  const collapsedHeight=await ev('document.querySelector(".current-question").getBoundingClientRect().height');
  await ev('document.querySelector(".current-question > summary").click()');
@@ -115,8 +143,8 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  assert.deepEqual(await ev('[...document.querySelectorAll(".reading-question")].slice(2).map(el=>el.textContent)'),
    ['What is a cache?', 'Why?']);
  assert.equal(answers().length,4);
+ await final('Cache hits reduce database load.', 'me', projectStart + 13000);
  // Feed the fake audio device through both capture buttons. Each opens its own recognition socket.
- await ev('navigator.mediaDevices.getDisplayMedia = () => navigator.mediaDevices.getUserMedia({audio:true}); true');
  await click('▶ 开始');
  const interviewer = await wait(() => recognitionTasks[0]?.pcmBytes && recognitionTasks[0]);
  await click('麦克风');
@@ -177,13 +205,43 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  assert.equal(asked.length, 2);
  assert.equal(micAfterClose, '');
  assert.equal(interviewerAfterClose, 'Let us consider two questions');
+ await ev('window.testTracks.at(-1).dispatchEvent(new Event("ended"))');
+ await wait(()=>ev('document.body.innerText.includes("麦克风采集已中断")'));
+ assert.equal(await liveTracks(),1,'mic track loss must leave system capture live');
+ const priorBytes = interviewer.pcmBytes;
+ await wait(()=>interviewer.pcmBytes>priorBytes);
+ await ev('window.testTracks.at(-2).dispatchEvent(new Event("ended"))');
+ await wait(()=>ev('document.body.innerText.includes("对方声音采集已中断")'));
+ assert.equal(await liveTracks(),0);
+ await sleep(300);
+ assert.equal(await liveTracks(),0,'lost tracks stay closed');
+ console.log(JSON.stringify({localCheckAsr:0,micLostSystemKept:true,liveAfterLoss:0}));
+ await click('▶ 开始');
+ await wait(async()=>await liveTracks()===1);
+ await click('麦克风');
+ await wait(async()=>await liveTracks()===2);
+ await wait(()=>ev('!document.body.innerText.includes("采集已中断")'));
  await click('录音中');
  await click('● 停止');
+ await wait(async()=>await liveTracks()===0);
  await wait(()=>ev('!!document.querySelector(".workspace-tabs button[aria-haspopup=dialog]:not(:disabled)")'));
  assert.equal(await ev('document.querySelector(".workspace-tabs").innerText.includes("复盘：")'),false);
  await click('复盘');
  const reviewActions = await ev('[...document.querySelectorAll(".review-options button")].map(b=>b.innerText)');
  assert.deepEqual(reviewActions,['复盘：历史查找','复盘：复制转录','复盘：搜索转录','复盘：个人笔记']);
+ await click('逐题对照');
+ const reviewText = () => ev('document.querySelector(".review-hub dialog[open] article")?.innerText');
+ await wait(async()=> (await reviewText())?.includes('介绍一下你的项目。重点讲你负责的部分。'));
+ assert.match(await reviewText(),/本人实际发言[\s\S]*AI 建议[\s\S]*I built a prototype/);
+ const selectReview = index => ev(`(() => {const el = document.querySelector(".review-hub dialog[open] select"); el.value = '${index}'; el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+ await selectReview(1);
+ await wait(async()=> (await reviewText())?.includes('你怎么验证效果？'));
+ assert.doesNotMatch(await reviewText(),/介绍一下你的项目/);
+ await selectReview(3);
+ await wait(async()=> (await reviewText())?.includes('Why?'));
+ assert.match(await reviewText(),/本人实际发言[\s\S]*Cache hits reduce database load\.[\s\S]*AI 建议/);
+ await ev('document.querySelector(".review-hub dialog[open]").dispatchEvent(new Event("cancel",{cancelable:true}))');
+ await wait(()=>ev('!document.querySelector(".review-hub dialog[open]")'));
  for (const label of [reviewActions[0],reviewActions[2],reviewActions[3]]) {
    await click(label);
    await wait(()=>ev('!!document.querySelector(".review-hub dialog[open]")'));
@@ -276,7 +334,7 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  }
  await cmd('Emulation.setDeviceMetricsOverride',{width:640,height:700,deviceScaleFactor:1,mobile:false});await sleep(100);const image=await cmd('Page.captureScreenshot');fs.writeFileSync(path.join(dir,'current-question.png'),Buffer.from(image.data,'base64'));
  assert.equal(await ev('document.querySelector(".current-question").scrollWidth<=document.querySelector(".current-question").clientWidth'),true);
- console.log(JSON.stringify({ok:true,profile:dir,answers:answers().length,checks:['editor collapsed by default','collapse frees reading space','automatic questions stay collapsed','manual correction opens editor','greeting filter','wait for partial','complete multi-fragment question','duplicate final','follow-up actual speakers and AI suggestions','manual correction pauses and generates once','only the system channel triggers answers','one review entry with four actions','stop suppresses pending answer','session switch cancels timer and isolates context','manual generation retained','superseded streaming answer cancelled','multiple models each receive one complete question','640px current question layout']}));
+ console.log(JSON.stringify({ok:true,profile:dir,answers:answers().length,checks:['editor collapsed by default','collapse frees reading space','automatic questions stay collapsed','manual correction opens editor','greeting filter','wait for partial','complete multi-fragment question','duplicate final','follow-up actual speakers and AI suggestions','manual correction pauses and generates once','only the system channel triggers answers','four original review actions','per-question mic and AI comparison','two local meters without recognition','independent device loss and manual recovery','pending qualifiers and fast follow-ups','stop suppresses pending answer','session switch cancels timer and isolates context','manual generation retained','superseded streaming answer cancelled','multiple models each receive one complete question','640px current question layout']}));
  }finally{
    mainWs?.close();ws?.close();
    if (child?.pid && child.exitCode === null) child.kill();
