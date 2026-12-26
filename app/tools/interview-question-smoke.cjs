@@ -87,7 +87,7 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await partial('重点讲');
  await partial('I was', 'me');
  await sleep(2300);
- assert.equal(answers().length,0,'speaking candidate holds the question');
+ assert.equal(answers().length,0,'the pending interviewer qualifier still holds dispatch');
  await emit({kind:'error',interruptedSpeaker:'me',message:'mic stream disconnected',fatal:false});
  await sleep(350);
  assert.equal(answers().length,0,'a microphone disconnect must not dispatch before the live qualifier settles');
@@ -103,6 +103,17 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  const interviewer = await wait(() => recognitionTasks[0]?.pcmBytes && recognitionTasks[0]);
  await click('麦克风');
  const mic = await wait(() => recognitionTasks[1]?.pcmBytes && recognitionTasks[1]);
+ const beforeOverlap = answers().length;
+ sendRecognition(mic, 'Can you hear me?', true);
+ await sleep(800);
+ assert.equal(answers().length, beforeOverlap, 'mic-only questions cannot trigger');
+ const overlapAt = Date.now();
+ sendRecognition(interviewer, 'Next question, what is a queue?', true);
+ await sleep(80);
+ sendRecognition(mic, 'I am starting my answer', true);
+ await wait(() => answers().length === beforeOverlap + 1);
+ assert.match(answers().at(-1).body.messages.at(-1).content, /“Next question, what is a queue\?”/);
+ console.log(JSON.stringify({dualChannelToRequestMs:Date.now()-overlapAt, micOnlyTriggers:0}));
  sendRecognition(mic, 'I was');
  const live = speaker => ev(`document.querySelector('.bubble-${speaker}.bubble-live .bubble-text')?.textContent ?? ''`);
  await wait(async () => (await live('me')) === 'I was');
@@ -130,7 +141,7 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  };
  sendRecognition(interviewer, questions[0], true);
  // The next partial holds the timer until its final. Dispatching the first
- // question at that boundary also requires releasing the microphone's live ref.
+ // question at that boundary must remain independent of the microphone.
  sendRecognition(interviewer, 'One more thing');
  await wait(async () => (await live('them')) === 'One more thing');
  await sleep(1500);
@@ -150,6 +161,20 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  assert.equal(interviewerAfterClose, 'Let us consider two questions');
  await click('录音中');
  await click('● 停止');
+ await wait(()=>ev('!!document.querySelector(".workspace-tabs button[aria-haspopup=dialog]:not(:disabled)")'));
+ assert.equal(await ev('document.querySelector(".workspace-tabs").innerText.includes("复盘：")'),false);
+ await click('复盘');
+ const reviewActions = await ev('[...document.querySelectorAll(".review-options button")].map(b=>b.innerText)');
+ assert.deepEqual(reviewActions,['复盘：历史查找','复盘：复制转录','复盘：搜索转录','复盘：个人笔记']);
+ for (const label of [reviewActions[0],reviewActions[2],reviewActions[3]]) {
+   await click(label);
+   await wait(()=>ev('!!document.querySelector(".review-hub dialog[open]")'));
+   await ev('document.querySelector(".review-hub dialog[open]").dispatchEvent(new Event("cancel",{cancelable:true}))');
+   await wait(()=>ev('!document.querySelector(".review-hub dialog[open]")'));
+ }
+ await ev('document.querySelector(".review-heading button").click()');
+ await wait(()=>ev('!document.querySelector(".review-hub")'));
+ console.log(JSON.stringify({reviewActions}));
  await ev('document.querySelector(".session-bar > button:first-of-type").click()');
  await wait(()=>ev('document.querySelectorAll(".turn").length===0'));
  await click('持续答');
@@ -159,23 +184,23 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await final('Could you describe');await partial('your latest');await sleep(1700);assert.equal(answers().length,0,'wait for unfinished partial');
  const started=Date.now();
  const complete=await final('your latest project and your role?');
- await sleep(850);await partial('Ok','me');
+ await partial('Ok','me');
  await emit({kind:'error',sessionId:'previous-session',interruptedSpeaker:'me',message:'late disconnect',fatal:false});
  await emit({kind:'error',message:'unrelated warning',fatal:false});
  await emit({kind:'error',interruptedSpeaker:'them',message:'interviewer stream disconnected',fatal:false});
  await sleep(800);
  assert.equal(await live('me'),'Ok','an interviewer disconnect leaves candidate speech active');
  const whileSpeaking = answers().length;
- assert.equal(whileSpeaking,0,'unfinished candidate speech holds automatic answering');
+ assert.equal(whileSpeaking,1,'microphone partial does not block automatic answering');
  const acknowledged=Date.now();await final('Okay.','me');await wait(()=>answers().length===1);
  const resumeMs=Date.now()-acknowledged;
  console.log(JSON.stringify({questionToRequestMs:Date.now()-started,acknowledgementToRequestMs:resumeMs,whileSpeaking,afterAcknowledgement:answers().length}));
- assert.ok(resumeMs<1100,'confirmed acknowledgement should release an already settled question');
+ assert.ok(resumeMs<1100,'acknowledgement must not reissue a settled question');
  assert.match(answers()[0].body.messages.at(-1).content,/Could you describe your latest project and your role/);
  assert.equal(await ev('document.querySelector(".current-question").open'),false,'automatic generation keeps editor collapsed');
  await emit(complete);await sleep(1700);assert.equal(answers().length,1,'duplicate final must not regenerate');
  await partial('I only built a prototype','me');await final('I only built a prototype, not a production system.','me');
- await final('Why?');await partial('嗯','me');await final('嗯。','me');await sleep(400);
+ await final('Why?');await partial('嗯','me');await final('嗯。','me');await sleep(80);
  assert.equal(answers().length,1,'an early acknowledgement still waits for the question to settle');
  await wait(()=>answers().length===2);const followup=JSON.stringify(answers()[1].body.messages);assert.match(followup,/候选人实际发言 \/ Candidate/);assert.match(followup,/I only built a prototype/);assert.match(followup,/AI 建议（未实际说出）/);assert.match(followup,/Could you describe/);
  await wait(()=>ev('document.querySelectorAll(".turn .cursor").length===0'));
@@ -183,14 +208,14 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await ev(`(()=>{const el=document.querySelector('#current-interview-question');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Explain RAG and embeddings?');el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
  assert.equal(await ev('document.querySelector(".current-question").open'),true,'manual correction opens editor');await sleep(1700);assert.equal(answers().length,2,'editing must pause automatic generation');assert.equal(await current(),'Explain RAG and embeddings?');
  await click('生成回答');await wait(()=>answers().length===3);assert.match(answers()[2].body.messages.at(-1).content,/Explain RAG and embeddings/);await sleep(1700);assert.equal(answers().length,3,'corrected answer must not auto-regenerate');
- await final('Next question, describe caching?');await partial('I will answer now','me');await sleep(1700);assert.equal(answers().length,3,'candidate speech cancels pending auto timer');await final('I will answer now','me');
+ await final('Next question, describe caching?');await partial('I will answer now','me');await sleep(1700);assert.equal(answers().length,4,'candidate speech leaves system answer active');await final('I will answer now','me');
  await sleep(1300);
  console.log(JSON.stringify({ afterSubstantiveCandidateFinal:answers().length - 3 }));
- assert.equal(answers().length,3,'a substantive candidate final closes the pending question');
- await final('Next question, explain consistency?');await ev('window.mc.stopAllAnswers()');await sleep(1700);assert.equal(answers().length,3,'stop all suppresses pending automatic answer');
+ assert.equal(answers().length,4,'a candidate final cannot cancel or duplicate an answer');
+ await final('Next question, explain consistency?');await ev('window.mc.stopAllAnswers()');await sleep(1700);assert.equal(answers().length,4,'stop all suppresses pending automatic answer');
  const previousSession=await ev('document.querySelector(".session-select").value');
  await final('Next question, describe queues?');await ev(`document.querySelector('.session-bar > button:first-of-type').click()`);
- await sleep(1700);assert.equal(answers().length,3,'switching sessions cancels pending automatic answer');assert.equal(await current(),'');
+ await sleep(1700);assert.equal(answers().length,4,'switching sessions cancels pending automatic answer');assert.equal(await current(),'');
  const lateText='How do you test a late transcript?';
  await click('持续答');
  const lateStart=audioTs+=5000;
@@ -201,13 +226,13 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  const occurrences=session=>(session.segments??[]).reduce((n,s)=>n+s.text.split(lateText).length-1,0);
  assert.equal(occurrences(saved.sessions.find(s=>s.id===previousSession)),1);
  assert.equal(occurrences(saved.sessions.find(s=>s.id===saved.currentId)),0);
- assert.equal(answers().length,3,'the late question must not trigger an answer in the new session');
+ assert.equal(answers().length,4,'the late question must not trigger an answer in the new session');
  await click('持续答');
- await final('Explain transformers?');await sleep(1700);assert.equal(answers().length,3,'new session requires explicit automatic mode enable');
- await click('生成回答');await wait(()=>answers().length===4);assert.doesNotMatch(JSON.stringify(answers()[3].body.messages),/I only built a prototype/);
- await click('持续答');await final('Next question, explain pending fragment?');await wait(()=>answers().length===5);
+ await final('Explain transformers?');await sleep(1700);assert.equal(answers().length,4,'new session requires explicit automatic mode enable');
+ await click('生成回答');await wait(()=>answers().length===5);assert.doesNotMatch(JSON.stringify(answers()[4].body.messages),/I only built a prototype/);
+ await click('持续答');await final('Next question, explain pending fragment?');await wait(()=>answers().length===6);
  await final('with finished detail?');await wait(()=>ev('document.querySelectorAll(".turn").length>=3 && [...document.querySelectorAll(".turn-head")].some(el=>el.innerText.includes("已停止"))'));
- await wait(()=>answers().length===6);assert.match(answers()[5].body.messages.at(-1).content,/pending fragment.*finished detail/s);
+ await wait(()=>answers().length===7);assert.match(answers()[6].body.messages.at(-1).content,/pending fragment.*finished detail/s);
  await wait(()=>ev('document.querySelectorAll(".turn .cursor").length===0'));
  const beforeHeld=answers().length;
  const finalizedAt=Date.now();
@@ -233,7 +258,7 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  }
  await cmd('Emulation.setDeviceMetricsOverride',{width:640,height:700,deviceScaleFactor:1,mobile:false});await sleep(100);const image=await cmd('Page.captureScreenshot');fs.writeFileSync(path.join(dir,'current-question.png'),Buffer.from(image.data,'base64'));
  assert.equal(await ev('document.querySelector(".current-question").scrollWidth<=document.querySelector(".current-question").clientWidth'),true);
- console.log(JSON.stringify({ok:true,profile:dir,answers:answers().length,checks:['editor collapsed by default','collapse frees reading space','automatic questions stay collapsed','manual correction opens editor','greeting filter','wait for partial','complete multi-fragment question','duplicate final','follow-up actual speakers and AI suggestions','manual correction pauses and generates once','candidate speech cancels pending timer','stop suppresses pending answer','session switch cancels timer and isolates context','manual generation retained','superseded streaming answer cancelled','multiple models each receive one complete question','640px current question layout']}));
+ console.log(JSON.stringify({ok:true,profile:dir,answers:answers().length,checks:['editor collapsed by default','collapse frees reading space','automatic questions stay collapsed','manual correction opens editor','greeting filter','wait for partial','complete multi-fragment question','duplicate final','follow-up actual speakers and AI suggestions','manual correction pauses and generates once','only the system channel triggers answers','one review entry with four actions','stop suppresses pending answer','session switch cancels timer and isolates context','manual generation retained','superseded streaming answer cancelled','multiple models each receive one complete question','640px current question layout']}));
  }finally{
    mainWs?.close();ws?.close();
    if (child?.pid && child.exitCode === null) child.kill();

@@ -214,7 +214,18 @@ it('saves manual review notes explicitly in the selected stopped session; failed
   });
   const originalShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
-  const click = async (text: string) => act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === text)!.click());
+  const click = async (text: string) => act(async () => {
+    const scope = container.querySelector('.review-hub dialog') ?? container;
+    [...scope.querySelectorAll('button')].find(button => button.textContent === text)!.click();
+  });
+  const openNotes = async () => {
+    if (!container.querySelector('.review-hub')) {
+      expect(container.textContent).not.toContain('复盘：个人笔记');
+      await click('复盘');
+    }
+    expect(container.querySelectorAll('.review-options button')).toHaveLength(4);
+    await click('复盘：个人笔记');
+  };
   const note = () => container.querySelector<HTMLTextAreaElement>('dialog textarea')!;
   const edit = async (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note(), value);
@@ -222,7 +233,7 @@ it('saves manual review notes explicitly in the selected stopped session; failed
   });
   try {
     await act(async () => root.render(<App />));
-    await click('复盘：个人笔记');
+    await openNotes();
     expect(note().value).toBe('旧笔记 A');
     await edit('复盘 A\n进一步练习');
     expect(saveSessions).not.toHaveBeenCalled();
@@ -235,13 +246,14 @@ it('saves manual review notes explicitly in the selected stopped session; failed
     expect(new SessionStore(file).load().sessions.map(s => s.segments)).toEqual(history.sessions.map(s => s.segments));
     await edit('未保存的新编辑');
     await click('关闭'); await click('放弃未保存修改');
-    await click('复盘：个人笔记');
+    await openNotes();
     expect(note().value).toBe('复盘 A\n进一步练习');
+    await click('关闭');
     await click('关闭');
     const select = container.querySelector<HTMLSelectElement>('select.session-select')!;
     await act(async () => { select.value = 'B'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => vi.advanceTimersByTimeAsync(401));
-    await click('复盘：个人笔记');
+    await openNotes();
     expect(note().value).toBe('原笔记 B');
     const diskBeforeFailure = readFileSync(file);
     let rejectSave!: (error: Error) => void;
@@ -293,7 +305,18 @@ it('preserves per-session drafts across tray navigation and capture and leaves f
   });
   const originalShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
-  const click = async (text: string) => act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === text)!.click());
+  const click = async (text: string) => act(async () => {
+    const scope = container.querySelector('.review-hub dialog') ?? container;
+    [...scope.querySelectorAll('button')].find(button => button.textContent === text)!.click();
+  });
+  const openNotes = async () => {
+    if (!container.querySelector('.review-hub')) {
+      expect(container.textContent).not.toContain('复盘：个人笔记');
+      await click('复盘');
+    }
+    expect(container.querySelectorAll('.review-options button')).toHaveLength(4);
+    await click('复盘：个人笔记');
+  };
   const note = () => container.querySelector<HTMLTextAreaElement>('dialog textarea')!;
   const edit = async (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note(), value);
@@ -305,7 +328,7 @@ it('preserves per-session drafts across tray navigation and capture and leaves f
   });
   try {
     await act(async () => root.render(<App />));
-    await click('复盘：个人笔记');
+    await openNotes();
     await edit('');
     mkdirSync(file + '.tmp');
     await click('保存笔记');
@@ -321,12 +344,12 @@ it('preserves per-session drafts across tray navigation and capture and leaves f
     expect(new SessionStore(file).load().sessions[0].reviewNote).toBe('');
     await select('A');
     await act(async () => vi.advanceTimersByTimeAsync(401));
-    await click('复盘：个人笔记');
+    await openNotes();
     await edit('A unsaved after navigation');
     await act(async () => tray({ command: 'new-session' }));
     expect(note()).toBeNull();
     await select('A');
-    await click('复盘：个人笔记');
+    await openNotes();
     expect(note().value).toBe('A unsaved after navigation');
     // Simulate the normal capture state transitions without recording audio.
     await act(async () => window.__mcAutoStart?.());
@@ -335,7 +358,7 @@ it('preserves per-session drafts across tray navigation and capture and leaves f
     expect(container.textContent).not.toContain('复盘：个人笔记');
     await act(async () => tray({ command: 'toggle-capture' }));
     expect(stop).toHaveBeenCalled();
-    await click('复盘：个人笔记');
+    await openNotes();
     expect(note().value).toBe('A unsaved after navigation');
     // Pending explicit note failure must not discard a real concurrent new session.
     let rejectSave!: (error: Error) => void;
@@ -351,17 +374,17 @@ it('preserves per-session drafts across tray navigation and capture and leaves f
     const concurrentHistory = new SessionStore(file).load();
     expect(concurrentHistory.sessions).toHaveLength(4);
     expect(concurrentHistory.sessions.find(s => s.id === 'A')?.reviewNote).toBe('A saved');
-    await select('A'); await click('复盘：个人笔记');
+    await select('A'); await openNotes();
     expect(note().value).toBe('A unsaved after navigation');
     expect(container.textContent).toContain('保存失败');
     await act(async () => window.__mcAutoStart?.());
     expect(note()).toBeNull();
     await act(async () => tray({ command: 'toggle-capture' }));
-    await click('复盘：个人笔记');
+    await openNotes();
     expect(note().value).toBe('A unsaved after navigation');
     expect(container.textContent).toContain('保存失败');
     await click('关闭'); await click('放弃未保存修改');
-    await click('复盘：个人笔记');
+    await openNotes();
     expect(note().value).toBe('A saved');
   } finally {
     start.mockRestore(); stop.mockRestore();
