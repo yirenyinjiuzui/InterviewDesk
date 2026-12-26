@@ -16,6 +16,8 @@ export interface CompleteStepProps {
   plan: OnboardingPlan;
   settings: PublicSettings;
   micEnabled: boolean;
+  audioOk: boolean;
+  micOk: boolean;
   busy: boolean;
   error: string | null;
   onEnter: () => void;
@@ -28,6 +30,8 @@ export function CompleteStep({
   plan,
   settings,
   micEnabled,
+  audioOk,
+  micOk,
   busy,
   error,
   onEnter,
@@ -62,11 +66,16 @@ export function CompleteStep({
             <span className="check-label">{t.complete.llmLabel}</span>
             <span className="check-value">{presetName('llm')}</span>
           </div>
-          <div className={`check-row ${micEnabled ? 'is-ok' : 'is-na'}`}>
-            <span className="check-mark">{micEnabled ? '✓' : '–'}</span>
+          <div className={`check-row ${audioOk ? 'is-ok' : 'is-na'}`}>
+            <span className="check-mark">{audioOk ? '✓' : '–'}</span>
+            <span className="check-label">{t.connection.rowAudio}</span>
+            <span className="check-value">{audioOk ? t.connection.stateOk : t.connection.audioUnverified}</span>
+          </div>
+          <div className={`check-row ${micEnabled && micOk ? 'is-ok' : 'is-na'}`}>
+            <span className="check-mark">{micEnabled && micOk ? '✓' : '–'}</span>
             <span className="check-label">{t.complete.micLabel}</span>
             <span className="check-value">
-              {micEnabled ? t.connection.enabled : t.connection.disabled}
+              {!micEnabled ? t.connection.disabled : micOk ? t.connection.stateOk : t.connection.audioUnverified}
             </span>
           </div>
           <div className="check-row is-na">

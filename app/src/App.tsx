@@ -30,6 +30,7 @@ import { captureKindForPlatform } from '../shared/platform';
 import { deriveServiceHealth } from '../shared/healthState';
 import { LoopbackCapture } from './audio/loopbackCapture';
 import { MicCapture, listMics } from './audio/micCapture';
+import { CaptureCancelled } from './audio/pcmCapture';
 import { TranscriptPanel } from './components/TranscriptPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ReviewHub } from './components/ReviewHub';
@@ -109,6 +110,10 @@ export function App() {
   }, []);
   const [mics, setMics] = useState<{ deviceId: string; label: string }[]>([]);
   const [micActive, setMicActive] = useState(false);
+  const [audioLost, setAudioLost] = useState({ them: false, me: false });
+  const [switchingInput, setSwitchingInput] = useState({ them: false, me: false });
+  // A stop invalidates outstanding device changes before waiting for PCM flush.
+  const audioIntent = useRef({ them: 0, me: 0, suspended: false });
   const [partials, setPartials] = useState<{ them?: string; me?: string }>({});
   const [sessions, setSessions] = useState<StoredSession[]>([]);
   const [currentId, setCurrentId] = useState<string>('');
@@ -413,11 +418,9 @@ export function App() {
       const active = sid === currentIdRef.current && settingsRef.current?.ui.workspace !== 'written';
       if (speech && !sessionsRef.current.some(s => s.id === sid && sessionWorkspace(s) === 'interview')) return;
       if (!active && ev.kind !== 'segment') return;
-      if (active && speech && ev.speaker === 'them' && continuousRef.current) {
+      if (active && ev.kind === 'partial' && ev.speaker === 'them' && continuousRef.current) {
         const pending = questionsRef.current[sid];
-        const start = ev.kind === 'partial' ? ev.speechStartTs : ev.timings.speechStartTs;
-        if (pending?.block && autoQuestion(pending) && startsSeparateQuestion(pending.block, ev.text, start)) {
-          // Both finals may arrive together. Dispatch the settled question before replacing it.
+        if (pending?.block && autoQuestion(pending) && startsSeparateQuestion(pending.block, ev.text, ev.speechStartTs)) {
           askLlm('continuous', pending.block.text, pending.block);
         }
       }
@@ -442,6 +445,11 @@ export function App() {
           startTs: Number.isFinite(ev.timings.speechStartTs) ? ev.timings.speechStartTs : Date.now(), endTs: Number.isFinite(ev.timings.speechEndTs) ? ev.timings.speechEndTs : Date.now() };
         if (isDuplicateFinal(q, finalSegment)) return;
         const nextQuestion = advanceQuestion(q, finalSegment);
+        // Even a short follow-up can replace a pending question before its timer fires.
+        if (active && ev.speaker === 'them' && continuousRef.current && q.block &&
+            nextQuestion.block?.startTs !== q.block.startTs && autoQuestion(q)) {
+          askLlm('continuous', q.block.text, q.block);
+        }
         updateQuestion(sid, nextQuestion);
         recordTrace(sid, { kind: 'final', at: Date.now(), speaker: ev.speaker ?? 'them',
           speechStartTs: finalSegment.startTs, speechEndTs: finalSegment.endTs, continuous: active && continuousRef.current,
@@ -622,36 +630,69 @@ export function App() {
   }, [currentId]);
 
 
+  // A track can end on unplug or loss of permission. Silence and mute are
+  // temporary. Only an explicit user action may reopen either device.
+  const onThemEnded = useCallback(() => {
+    audioIntent.current.them++;
+    window.mc.captureStopped(currentIdRef.current);
+    setCapturing(false);
+    setPartials((p) => ({ ...p, them: undefined }));
+    setAudioLost((lost) => ({ ...lost, them: true }));
+  }, []);
+  const onMicEnded = useCallback(() => {
+    audioIntent.current.me++;
+    window.mc.captureChannel('me', false, currentIdRef.current);
+    setMicActive(false);
+    setPartials((p) => ({ ...p, me: undefined }));
+    setAudioLost((lost) => ({ ...lost, me: true }));
+  }, []);
+
+  useEffect(() => () => {
+    audioIntent.current.them++;
+    audioIntent.current.me++;
+    for (const cap of [loopbackRef.current, themInputRef.current, micRef.current]) {
+      if (cap?.running) void cap.stop();
+    }
+  }, []);
+
   // Windows: Electron system loopback. macOS/Linux: selected ordinary input
   // (typically a virtual audio device for meeting/system audio).
   const startCapture = useCallback(async () => {
-    if (settingsRef.current?.ui.workspace === 'written') return;
+    if (audioIntent.current.suspended || settingsRef.current?.ui.workspace === 'written') return;
     const inputMode = captureKindForPlatform(window.mc.platform) === 'input';
     const cap = inputMode ? themInputRef.current! : loopbackRef.current!;
     if (cap.running) return;
+    const intent = ++audioIntent.current.them;
     try {
       window.mc.captureChannel('them', true, currentIdRef.current);
       if (inputMode) {
         await themInputRef.current!.start(
           settingsRef.current?.audio.themDeviceId,
           (buf, ts) => window.mc.sendPcm(buf, ts, 'them', currentIdRef.current),
-          { audioProcessing: false },
+          { audioProcessing: false, onEnded: onThemEnded },
         );
         void listMics().then(setMics).catch(() => undefined);
       } else {
-        await loopbackRef.current!.start((buf, ts) => window.mc.sendPcm(buf, ts, 'them', currentIdRef.current));
+        await loopbackRef.current!.start(
+          (buf, ts) => window.mc.sendPcm(buf, ts, 'them', currentIdRef.current),
+          onThemEnded,
+        );
       }
+      if (intent !== audioIntent.current.them) return;
       window.mc.captureStarted();
       setCapturing(true);
+      setAudioLost((lost) => ({ ...lost, them: false }));
       prewarm(true); // ▶ = the meeting starts — build the KV prefix cache now
     } catch (e) {
+      if (intent !== audioIntent.current.them || e instanceof CaptureCancelled) return;
       window.mc.captureChannel('them', false, currentIdRef.current);
       setAsr((s) => ({ ...s, lastError: tRef.current.app.captureStartFail((e as Error).message) }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [onThemEnded]);
 
   const stopCapture = useCallback(async () => {
+    audioIntent.current.them++;
     const cap =
       captureKindForPlatform(window.mc.platform) === 'input'
         ? themInputRef.current!
@@ -661,25 +702,36 @@ export function App() {
     setCapturing(false);
   }, []);
 
+  const stopMicCapture = useCallback(async () => {
+    audioIntent.current.me++;
+    await micRef.current!.stop();
+    window.mc.captureChannel('me', false, currentIdRef.current);
+    setMicActive(false);
+  }, []);
+
   // 🎤 独立麦克风采集：只转麦克风(我)，与系统声音互不影响，按钮直接控制起停
   const toggleMicCapture = useCallback(async () => {
+    if (audioIntent.current.suspended || settingsRef.current?.ui.workspace === 'written') return;
     const mic = micRef.current!;
-    if (mic.running) {
-      await mic.stop();
-      window.mc.captureChannel('me', false, currentIdRef.current);
-      setMicActive(false);
-      return;
-    }
+    if (mic.running) return stopMicCapture();
+    const intent = ++audioIntent.current.me;
     try {
       window.mc.captureChannel('me', true, currentIdRef.current);
-      await mic.start(settings?.audio.micDeviceId, (buf, ts) => window.mc.sendPcm(buf, ts, 'me', currentIdRef.current));
+      await mic.start(
+        settings?.audio.micDeviceId,
+        (buf, ts) => window.mc.sendPcm(buf, ts, 'me', currentIdRef.current),
+        { onEnded: onMicEnded },
+      );
+      if (intent !== audioIntent.current.me) return;
       setMicActive(true);
-      if (mics.length === 0) void listMics().then(setMics);
+      setAudioLost((lost) => ({ ...lost, me: false }));
+      if (mics.length === 0) void listMics().then(setMics).catch(() => undefined);
     } catch (e) {
+      if (intent !== audioIntent.current.me || e instanceof CaptureCancelled) return;
       window.mc.captureChannel('me', false, currentIdRef.current);
       setAsr((s) => ({ ...s, lastError: tRef.current.app.micStartFail((e as Error).message) }));
     }
-  }, [settings, mics]);
+  }, [settings, mics, onMicEnded, stopMicCapture]);
 
   const translateSegment = useCallback(
     (seg: TranscriptSegment) => {
@@ -721,46 +773,45 @@ export function App() {
     setSettings(updated);
   }, [settings]);
 
-  const selectMic = useCallback(
-    async (deviceId: string) => {
-      const updated = await window.mc.setSettings({ audio: { micDeviceId: deviceId || undefined } });
-      setSettings(updated);
-      // if the mic is currently on, restart it on the newly chosen device
-      const mic = micRef.current!;
-      if (mic.running) {
-        await mic.stop();
-        window.mc.captureChannel('me', false, currentIdRef.current);
-        window.mc.captureChannel('me', true, currentIdRef.current);
-        await mic
-          .start(deviceId || undefined, (buf, ts) => window.mc.sendPcm(buf, ts, 'me', currentIdRef.current))
-          .catch(() => { window.mc.captureChannel('me', false, currentIdRef.current); setMicActive(false); });
-      }
-    },
-    [],
-  );
-
-  const selectThemInput = useCallback(async (deviceId: string) => {
-    const updated = await window.mc.setSettings({ audio: { themDeviceId: deviceId || undefined } });
-    setSettings(updated);
-    settingsRef.current = updated;
-    const input = themInputRef.current!;
-    if (input.running) {
+  const selectInput = useCallback(async (channel: 'me' | 'them', deviceId: string) => {
+    if (audioIntent.current.suspended) return;
+    const intent = audioIntent.current[channel];
+    const mic = channel === 'me';
+    const input = mic ? micRef.current! : themInputRef.current!;
+    setSwitchingInput((busy) => ({ ...busy, [channel]: true }));
+    try {
+      const audio = mic ? { micDeviceId: deviceId || undefined } : { themDeviceId: deviceId || undefined };
+      const updated = await window.mc.setSettings({ audio });
+      setSettings((s) => s && { ...s, audio: updated.audio });
+      if (intent !== audioIntent.current[channel] || !input.live) return;
       await input.stop();
-      window.mc.captureChannel('them', false, currentIdRef.current);
-      window.mc.captureChannel('them', true, currentIdRef.current);
-      await input
-        .start(
-          deviceId || undefined,
-          (buf, ts) => window.mc.sendPcm(buf, ts, 'them', currentIdRef.current),
-          { audioProcessing: false },
-        )
-        .catch((e) => {
+      // A user stop, device loss, unmount or workspace switch owns the channel now.
+      if (intent !== audioIntent.current[channel]) return;
+      window.mc.captureChannel(channel, false, currentIdRef.current);
+      window.mc.captureChannel(channel, true, currentIdRef.current);
+      await input.start(
+        deviceId || undefined,
+        (buf, ts) => window.mc.sendPcm(buf, ts, channel, currentIdRef.current),
+        { audioProcessing: mic, onEnded: mic ? onMicEnded : onThemEnded },
+      );
+    } catch (e) {
+      if (intent !== audioIntent.current[channel] || e instanceof CaptureCancelled) return;
+      // A failed settings write leaves the original track untouched.
+      if (!input.running) {
+        if (mic) {
+          window.mc.captureChannel('me', false, currentIdRef.current);
+          setMicActive(false);
+        } else {
           window.mc.captureStopped(currentIdRef.current);
           setCapturing(false);
-          setAsr((s) => ({ ...s, lastError: tRef.current.app.themInputSwitchFail((e as Error).message) }));
-        });
+        }
+      }
+      const error = mic ? tRef.current.app.micStartFail : tRef.current.app.themInputSwitchFail;
+      setAsr((s) => ({ ...s, lastError: error((e as Error).message) }));
+    } finally {
+      setSwitchingInput((busy) => ({ ...busy, [channel]: false }));
     }
-  }, []);
+  }, [onMicEnded, onThemEnded]);
 
   const clearTranscript = useCallback(() => {
     updateQuestion(currentIdRef.current, emptyQuestion());
@@ -834,10 +885,8 @@ export function App() {
     lastCaptureAt.current = -Infinity;
     try {
       if (next === 'written') {
-        await stopCapture();
-        await micRef.current!.stop();
-        window.mc.captureChannel('me', false, currentIdRef.current);
-        setMicActive(false);
+        audioIntent.current.suspended = true;
+        await Promise.all([stopCapture(), stopMicCapture()]);
         setContinuous(false);
         setPartials({});
       }
@@ -847,7 +896,10 @@ export function App() {
       setSettings(updated);
       closePanels();
     } catch (error) { setKbNotice((error as Error).message); }
-    finally { setSwitchingWorkspace(false); }
+    finally {
+      audioIntent.current.suspended = false;
+      setSwitchingWorkspace(false);
+    }
   };
 
   /**
@@ -952,7 +1004,8 @@ export function App() {
             <select
               className="mic-select"
               value={settings?.audio.themDeviceId ?? ''}
-              onChange={(e) => void selectThemInput(e.target.value)}
+              disabled={switchingInput.them || switchingWorkspace}
+              onChange={(e) => void selectInput('them', e.target.value)}
               title={t.titlebar.themDeviceTitle}
             >
               <option value="">{t.titlebar.themDeviceDefault}</option>
@@ -991,7 +1044,8 @@ export function App() {
             <select
               className="mic-select"
               value={settings?.audio.micDeviceId ?? ''}
-              onChange={(e) => void selectMic(e.target.value)}
+              disabled={switchingInput.me || switchingWorkspace}
+              onChange={(e) => void selectInput('me', e.target.value)}
               title={t.titlebar.micDeviceTitle}
             >
               <option value="">{t.titlebar.micDefault}</option>
@@ -1081,6 +1135,13 @@ export function App() {
         </ReviewHub>}
 
       </nav>
+
+      {workspace === 'interview' && (audioLost.them || audioLost.me) && (
+        <div className="kb-notice" role="status">
+          {audioLost.them && <div>{t.app.themEnded}</div>}
+          {audioLost.me && <div>{t.app.micEnded}</div>}
+        </div>
+      )}
 
       {/* grandfathered users (settings.json predates the wizard) get one
           dismissible pointer at the new wizard; wizard-created profiles never
@@ -1181,6 +1242,7 @@ export function App() {
       {showSettings && settings && (
         <SettingsPanel
           settings={settings}
+          recording={capturing || micActive}
           onSaved={(s) => {
             setSettings(s);
             answerLangRef.current = s.llm.answerLang;

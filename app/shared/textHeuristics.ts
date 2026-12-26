@@ -18,10 +18,16 @@ export function isOnlySmalltalk(text: string): boolean {
   return !remainder;
 }
 
+const UNFINISHED = /(?:\b(?:about|of|for|to|with|and|or|the|a|an|your|describe|explain)|^(?:请|能不能|可以)?(?:你|您)?(?:介绍(?:一下)?|讲讲|说说|谈谈))$/i;
+
+export function isUnfinishedQuestion(text: string): boolean {
+  return QUESTION_WORDS.test(text) && UNFINISHED.test(text.trim());
+}
+
 export function isLikelyQuestion(text: string): boolean {
   const t = text.trim();
   if (t.length < 2 || isOnlySmalltalk(t)) return false;
-  if (/(?:\b(?:about|of|for|to|with|and|or|the|a|an|your|describe|explain)|^(?:请|能不能|可以)?(?:你|您)?(?:介绍(?:一下)?|讲讲|说说|谈谈))$/i.test(t)) return false;
+  if (UNFINISHED.test(t)) return false;
   if (/[?？]$/.test(t)) return true;
   return QUESTION_WORDS.test(t) || /^(?:and (?:your|the)|(?:do|did|does|are|is|have|has|will|would|could|can) (?:you|your|the|it|we)\b|any questions|what about|why\b|how so|go on|elaborate|expand on|举个例子|具体一点|然后呢|展开讲)/i.test(t);
 }

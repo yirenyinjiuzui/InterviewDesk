@@ -230,7 +230,7 @@ export function AnswerSession({
         </div>
       </details>
       {notice && <div className="kb-notice">{notice}</div>}
-      <div className="session" ref={boxRef} onScroll={onScroll}>
+      <div className="session" ref={boxRef} onScroll={onScroll} data-session-id={currentId}>
         {turns.length === 0 ? (
           <div className="pane-empty">
             {t.answer.empty}
@@ -238,7 +238,7 @@ export function AnswerSession({
           </div>
         ) : (
           turns.map((turn) => (
-            <div key={turn.id} className={`turn turn-${turn.kind}`}>
+            <div key={turn.id} className={`turn turn-${turn.kind}`} data-batch-id={turn.batchId} data-request-id={turn.id}>
               <div className="turn-head">
                 <span className="turn-tag">{t.answer.kindTag[turn.kind]}</span>
                 {turn.kind !== 'translate' && <span className="turn-tag">{t.uiLang === 'zh' ? 'AI 建议（未实际说出）' : 'AI suggestion (not spoken)'}</span>}
@@ -271,7 +271,7 @@ export function AnswerSession({
                 {turn.questionTranslation || (turn.questionTranslating ? (t.uiLang === 'zh' ? '中文释义翻译中…' : 'Translating question…') : turn.questionTranslationError || (t.uiLang === 'zh' ? '尚未翻译问题' : 'Question not translated'))}
                 {!turn.questionTranslating && !turn.questionTranslation && <button className="btn btn-sm" onClick={() => onTranslateQuestion(turn)}>{turn.questionTranslationError ? (t.uiLang === 'zh' ? '重试释义' : 'Retry gloss') : (t.uiLang === 'zh' ? '翻译问题' : 'Translate question')}</button>}
               </div>}
-              <div className="turn-body">
+              <div className="turn-body" data-answer={!!turn.text && (turn.status === 'streaming' || turn.status === 'done')}>
                 {turn.status === 'error' ? (
                   <>{turn.text && <div>{turn.text}</div>}<span className="answer-error" role={turn.incomplete ? 'alert' : undefined}>{turn.error}</span>
                     {turn.incomplete && turn.kind !== 'vision' && <button className="btn btn-sm" disabled={!answersReady} onClick={() => onRetryTurn(turn)}>{t.uiLang === 'zh' ? '重新生成' : 'Regenerate'}</button>}</>

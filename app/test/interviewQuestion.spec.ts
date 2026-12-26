@@ -47,6 +47,31 @@ describe('complete interview questions', () => {
       expect(advanceQuestion(handled, seg(qualifier, 8100)).block?.startTs).toBe(first.block!.startTs);
     }
   });
+  it.each(['文。', 'What is a cache?', '我负责后端。'])('keeps the pending system qualifier through mic final %s', (text) => {
+    const first = advanceQuestion(emptyQuestion(), seg('介绍一下你的项目。', 3000));
+    const overlap = advanceQuestion(first, seg(text, 4200, 'me'));
+    const full = advanceQuestion(overlap, seg('重点讲你负责的部分。', 4950));
+    expect(autoQuestion(full)).toBe('介绍一下你的项目。重点讲你负责的部分。');
+    expect(full.block?.startTs).toBe(3000);
+    expect(autoQuestion(advanceQuestion(full, seg('你怎么验证效果？', 8100)))).toBe('你怎么验证效果？');
+  });
+  it('preserves an unfinished system question through mic speech', () => {
+    const start = advanceQuestion(emptyQuestion(), seg('Could you describe'));
+    const overlap = advanceQuestion(start, seg('I am ready.', 700, 'me'));
+    expect(autoQuestion(overlap)).toBeUndefined();
+    expect(autoQuestion(advanceQuestion(overlap, seg('your latest project.', 1400)))).toBe('Could you describe your latest project.');
+  });
+  it('leaves manual edits intact and does not reopen handled questions after a mic reply', () => {
+    const start = advanceQuestion(emptyQuestion(), seg('Explain rack'));
+    const overlap = advanceQuestion(start, seg('I am ready.', 700, 'me'));
+    const more = seg('with examples.', 1400);
+    const edited = advanceQuestion({ ...overlap, editedText: 'Explain RAG' }, more);
+    expect(edited.editedText).toBe('Explain RAG');
+    expect(autoQuestion(edited)).toBeUndefined();
+    const handled = markQuestionHandled(overlap, 'Explain RAG');
+    expect(autoQuestion(advanceQuestion(handled, more))).toBeUndefined();
+    expect(advanceQuestion(overlap, seg('with examples.', 4200)).block?.startTs).toBe(4200);
+  });
   it('keeps a later follow-up open when an earlier microphone result arrives out of order', () => {
     const followup = advanceQuestion(emptyQuestion(), seg('你怎么验证效果？', 9420));
     const lateMic = advanceQuestion(followup, seg('文。', 4820, 'me'));
