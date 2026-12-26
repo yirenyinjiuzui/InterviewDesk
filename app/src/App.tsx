@@ -414,11 +414,9 @@ export function App() {
       const active = sid === currentIdRef.current && settingsRef.current?.ui.workspace !== 'written';
       if (speech && !sessionsRef.current.some(s => s.id === sid && sessionWorkspace(s) === 'interview')) return;
       if (!active && ev.kind !== 'segment') return;
-      if (active && speech && ev.speaker === 'them' && continuousRef.current) {
+      if (active && ev.kind === 'partial' && ev.speaker === 'them' && continuousRef.current) {
         const pending = questionsRef.current[sid];
-        const start = ev.kind === 'partial' ? ev.speechStartTs : ev.timings.speechStartTs;
-        if (pending?.block && autoQuestion(pending) && startsSeparateQuestion(pending.block, ev.text, start)) {
-          // Both finals may arrive together. Dispatch the settled question before replacing it.
+        if (pending?.block && autoQuestion(pending) && startsSeparateQuestion(pending.block, ev.text, ev.speechStartTs)) {
           askLlm('continuous', pending.block.text, pending.block);
         }
       }
@@ -443,6 +441,11 @@ export function App() {
           startTs: Number.isFinite(ev.timings.speechStartTs) ? ev.timings.speechStartTs : Date.now(), endTs: Number.isFinite(ev.timings.speechEndTs) ? ev.timings.speechEndTs : Date.now() };
         if (isDuplicateFinal(q, finalSegment)) return;
         const nextQuestion = advanceQuestion(q, finalSegment);
+        // Even a short follow-up can replace a pending question before its timer fires.
+        if (active && ev.speaker === 'them' && continuousRef.current && q.block &&
+            nextQuestion.block?.startTs !== q.block.startTs && autoQuestion(q)) {
+          askLlm('continuous', q.block.text, q.block);
+        }
         updateQuestion(sid, nextQuestion);
         recordTrace(sid, { kind: 'final', at: Date.now(), speaker: ev.speaker ?? 'them',
           speechStartTs: finalSegment.startTs, speechEndTs: finalSegment.endTs, continuous: active && continuousRef.current,
