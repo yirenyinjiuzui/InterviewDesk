@@ -25,16 +25,14 @@ import {
   reindexSegments,
   type TranscriptSegment,
 } from '../shared/transcript';
-import { actualTranscript, advanceQuestion, autoQuestion, emptyQuestion, isDuplicateFinal, markQuestionHandled, partialGraceMs, QUESTION_SETTLE_MS, questionKey, startsSeparateQuestion, type InterviewQuestionState } from '../shared/interviewQuestion';
+import { actualTranscript, advanceQuestion, autoQuestion, emptyQuestion, isDuplicateFinal, markQuestionHandled, partialGraceMs, dispatchDelayMs, questionKey, startsSeparateQuestion, type InterviewQuestionState } from '../shared/interviewQuestion';
 import { captureKindForPlatform } from '../shared/platform';
 import { deriveServiceHealth } from '../shared/healthState';
 import { LoopbackCapture } from './audio/loopbackCapture';
 import { MicCapture, listMics } from './audio/micCapture';
 import { TranscriptPanel } from './components/TranscriptPanel';
 import { SettingsPanel } from './components/SettingsPanel';
-import { ReviewHistory } from './components/ReviewHistory';
-import { ReviewTranscriptExport } from './components/ReviewTranscriptExport';
-import { ReviewTranscriptSearch } from './components/ReviewTranscriptSearch';
+import { ReviewHub } from './components/ReviewHub';
 import { ReviewSessionNote, type ReviewNoteDraft } from './components/ReviewSessionNote';
 import { InterviewLibraryPanel } from './components/InterviewLibraryPanel';
 import { ServiceHealthPanel } from './components/ServiceHealthPanel';
@@ -112,7 +110,6 @@ export function App() {
   const [mics, setMics] = useState<{ deviceId: string; label: string }[]>([]);
   const [micActive, setMicActive] = useState(false);
   const [partials, setPartials] = useState<{ them?: string; me?: string }>({});
-  const candidatePartialSession = useRef<string | undefined>(undefined);
   const [sessions, setSessions] = useState<StoredSession[]>([]);
   const [currentId, setCurrentId] = useState<string>('');
   const [kbNotice, setKbNotice] = useState<string | null>(null);
@@ -417,15 +414,12 @@ export function App() {
       const active = sid === currentIdRef.current && settingsRef.current?.ui.workspace !== 'written';
       if (speech && !sessionsRef.current.some(s => s.id === sid && sessionWorkspace(s) === 'interview')) return;
       if (!active && ev.kind !== 'segment') return;
-      if (active && speech) {
-        if (ev.speaker === 'me') candidatePartialSession.current = ev.kind === 'partial' && ev.text ? sid : undefined;
-        else if (continuousRef.current && candidatePartialSession.current !== sid) {
-          const pending = questionsRef.current[sid];
-          const start = ev.kind === 'partial' ? ev.speechStartTs : ev.timings.speechStartTs;
-          if (pending?.block && autoQuestion(pending) && startsSeparateQuestion(pending.block, ev.text, start)) {
-            // Both finals may arrive together. Dispatch the settled question before replacing it.
-            askLlm('continuous', pending.block.text, pending.block);
-          }
+      if (active && speech && ev.speaker === 'them' && continuousRef.current) {
+        const pending = questionsRef.current[sid];
+        const start = ev.kind === 'partial' ? ev.speechStartTs : ev.timings.speechStartTs;
+        if (pending?.block && autoQuestion(pending) && startsSeparateQuestion(pending.block, ev.text, start)) {
+          // Both finals may arrive together. Dispatch the settled question before replacing it.
+          askLlm('continuous', pending.block.text, pending.block);
         }
       }
       if (ev.kind === 'ready') {
@@ -436,7 +430,6 @@ export function App() {
         const speaker = ev.interruptedSpeaker;
         if (speaker) {
           if (ev.sessionId !== sid) return; // A delayed disconnect belongs to the old interview.
-          if (speaker === 'me') candidatePartialSession.current = undefined;
           setPartials((p) => ({ ...p, [speaker]: undefined }));
         }
         setAsr((s) => ({ ...s, phase: ev.fatal ? 'error' : s.phase, lastError: ev.message }));
@@ -605,17 +598,16 @@ export function App() {
       return;
     }
     const sid = currentId;
-    // Candidate partials hold dispatch while the interviewer's question continues to settle.
+    // The microphone is context only. Its partials must never reset the system question's clock.
     if (pendingDeadline.current?.sid !== sid || pendingDeadline.current.startTs !== block.startTs) {
-      pendingDeadline.current = { sid, startTs: block.startTs, at: performance.now() + QUESTION_SETTLE_MS };
+      pendingDeadline.current = { sid, startTs: block.startTs, at: performance.now() };
     }
     if (candidateSpeaking) {
       recordTrace(sid, { kind: 'candidate-speaking', at: Date.now(), speechStartTs: block.startTs });
-      return;
     }
     // A new partial may keep changing for seconds after a complete question.
     // Give it a brief chance to finalize, without starving the confirmed question.
-    const at = pendingDeadline.current.at + interviewerGraceMs;
+    const at = pendingDeadline.current.at + dispatchDelayMs(question, interviewerGraceMs);
     const timer = setTimeout(() => {
       if (currentIdRef.current === sid && autoQuestion(questionsRef.current[sid] ?? emptyQuestion()) === question) {
         askLlm('continuous', question, block);
@@ -627,7 +619,6 @@ export function App() {
   useEffect(() => {
     setContinuous(false);
     setPartials({});
-    candidatePartialSession.current = undefined;
     setShowLibrary(false);
   }, [currentId]);
 
@@ -850,7 +841,6 @@ export function App() {
         setMicActive(false);
         setContinuous(false);
         setPartials({});
-        candidatePartialSession.current = undefined;
       }
       if (next === 'interview') setAsr({ phase: 'loading', workerState: 'loading' });
       const updated = await window.mc.setSettings({ ui: { workspace: next } });
@@ -1049,52 +1039,52 @@ export function App() {
         <button className={`btn ${workspace === 'interview' ? 'btn-on' : ''}`} role="tab" aria-selected={workspace === 'interview'} disabled={switchingWorkspace || !settings} onClick={() => void switchWorkspace('interview')}>{t.uiLang === 'zh' ? '面试' : 'Interview'}</button>
         <button className={`btn ${workspace === 'written' ? 'btn-on' : ''}`} role="tab" aria-selected={workspace === 'written'} disabled={switchingWorkspace || !settings} onClick={() => void switchWorkspace('written')}>{t.uiLang === 'zh' ? '笔试' : 'Written test'}</button>
         {workspace === 'interview' && <button className="btn" onClick={() => setShowHealth(true)}>{t.uiLang === 'zh' ? '会前检查' : 'Pre-interview check'}</button>}
-        {workspace === 'interview' && <ReviewHistory sessions={sessions} recording={capturing || micActive} />}
-        {workspace === 'interview' && current && <ReviewTranscriptExport key={current.id} session={current} recording={capturing || micActive} />}
-        {workspace === 'interview' && current && <ReviewTranscriptSearch key={current.id+'-review-search'} session={current} recording={capturing || micActive} />}
-        {workspace === 'interview' && current && <ReviewSessionNote key={current.id+'-review-note'} session={current} recording={capturing || micActive}
-          draft={reviewDrafts.get(current.id)}
-          onDraftChange={draft => setReviewDrafts(list => {
-            const next = new Map(list);
-            if (draft === undefined) next.delete(current.id); else next.set(current.id, draft);
-            return next;
-          })}
-          onSave={async (note) => {
-            if (explicitSessionSaveInProgress.current) throw new Error('Review note save in progress');
-            const id = current.id;
-            const before = sessionsRef.current;
-            const selected = currentIdRef.current;
-            const hadPending = pendingSessionSave.current !== null;
-            if (pendingSessionSave.current !== null) clearTimeout(pendingSessionSave.current);
-            pendingSessionSave.current = null;
-            explicitSessionSaveInProgress.current = true;
-            try {
-              // The editor keeps its own draft. Do not mutate React history until
-              // the atomic disk write has actually succeeded.
-              await window.mc.saveSessions({ sessions: before.map(session =>
-                session.id === id ? { ...session, reviewNote: note } : session), currentId: selected });
-              const concurrent = sessionsRef.current !== before || currentIdRef.current !== selected;
-              flushSync(() => patchSession(id, session => ({ ...session, reviewNote: note })));
-              restoredSnapshot.current = null;
-              explicitSessionSaveInProgress.current = false;
-              setReviewDrafts(list => {
-                if (list.get(id)?.text !== note) return list;
-                const next = new Map(list); next.delete(id); return next;
-              });
-              if (concurrent) setSessions(list => [...list]);
-            } catch (error) {
-              // A failed note-only edit changes no history or saved bytes. Resume
-              // auto-persistence only for a real pre-existing/concurrent edit.
-              const unchanged = sessionsRef.current === before && currentIdRef.current === selected;
-              explicitSessionSaveInProgress.current = false;
-              setReviewDrafts(list => {
-                if (list.get(id)?.text !== note) return list;
-                const next = new Map(list); next.set(id, { text: note, failed: true }); return next;
-              });
-              if (hadPending || !unchanged) setSessions(list => [...list]);
-              throw error;
-            }
-          }} />}
+        {workspace === 'interview' && <ReviewHub key={current?.id} recording={capturing || micActive} session={current}
+          sessions={sessions} hasDraft={!!current && reviewDrafts.has(current.id)}>
+          {current && <ReviewSessionNote key={current.id+'-review-note'} session={current} recording={capturing || micActive}
+            draft={reviewDrafts.get(current.id)}
+            onDraftChange={draft => setReviewDrafts(list => {
+              const next = new Map(list);
+              if (draft === undefined) next.delete(current.id); else next.set(current.id, draft);
+              return next;
+            })}
+            onSave={async (note) => {
+              if (explicitSessionSaveInProgress.current) throw new Error('Review note save in progress');
+              const id = current.id;
+              const before = sessionsRef.current;
+              const selected = currentIdRef.current;
+              const hadPending = pendingSessionSave.current !== null;
+              if (pendingSessionSave.current !== null) clearTimeout(pendingSessionSave.current);
+              pendingSessionSave.current = null;
+              explicitSessionSaveInProgress.current = true;
+              try {
+                // The editor keeps its own draft. Do not mutate React history until
+                // the atomic disk write has actually succeeded.
+                await window.mc.saveSessions({ sessions: before.map(session =>
+                  session.id === id ? { ...session, reviewNote: note } : session), currentId: selected });
+                const concurrent = sessionsRef.current !== before || currentIdRef.current !== selected;
+                flushSync(() => patchSession(id, session => ({ ...session, reviewNote: note })));
+                restoredSnapshot.current = null;
+                explicitSessionSaveInProgress.current = false;
+                setReviewDrafts(list => {
+                  if (list.get(id)?.text !== note) return list;
+                  const next = new Map(list); next.delete(id); return next;
+                });
+                if (concurrent) setSessions(list => [...list]);
+              } catch (error) {
+                // A failed note-only edit changes no history or saved bytes. Resume
+                // auto-persistence only for a real pre-existing/concurrent edit.
+                const unchanged = sessionsRef.current === before && currentIdRef.current === selected;
+                explicitSessionSaveInProgress.current = false;
+                setReviewDrafts(list => {
+                  if (list.get(id)?.text !== note) return list;
+                  const next = new Map(list); next.set(id, { text: note, failed: true }); return next;
+                });
+                if (hadPending || !unchanged) setSessions(list => [...list]);
+                throw error;
+              }
+            }} />}
+        </ReviewHub>}
 
       </nav>
 
