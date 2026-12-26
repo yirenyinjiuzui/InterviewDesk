@@ -60,6 +60,12 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  const patch={llm:{baseUrl:`http://127.0.0.1:${port}/old`,model:'old',apiKey:'fixture-old',answerWithVision:true,answerLang:'english'},vision:{baseUrl:`http://127.0.0.1:${port}/disabled`,model:'disabled',apiKey:'fixture-disabled',interviewEnabled:false,additional:[{baseUrl:`http://127.0.0.1:${port}/active`,model:'active',apiKey:'fixture-active',interviewEnabled:true},{baseUrl:`http://127.0.0.1:${port}/second`,model:'second',apiKey:'fixture-second',interviewEnabled:false}]}};
  patch.asr = { realtime:{ baseUrl:`ws://127.0.0.1:${port}/asr`, model:'fixture', apiKey:'fixture' } };
  await ev(`window.mc.setSettings(${JSON.stringify(patch)})`);await cmd('Page.reload');await sleep(700);await wait(()=>ev('!!document.querySelector(".workspace-tabs")'));
+ if (process.argv.includes('--replay')) {
+   const report = await require('./interview-replay.cjs').runReplay({ ev, click, wait, recognitionTasks });
+   console.log(JSON.stringify(report));
+   assert.ok(report.ok, 'each replay question must have one independent, readable answer per model');
+   return;
+ }
 
  const mainTarget=await wait(async()=>{try{return (await(await fetch(`http://127.0.0.1:${nodePort}/json`)).json())[0];}catch{return null;}});
  mainWs=new WebSocket(mainTarget.webSocketDebuggerUrl);await new Promise(r=>mainWs.once('open',r));
