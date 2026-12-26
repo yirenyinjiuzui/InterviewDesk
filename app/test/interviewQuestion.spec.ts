@@ -47,6 +47,14 @@ describe('complete interview questions', () => {
       expect(advanceQuestion(handled, seg(qualifier, 8100)).block?.startTs).toBe(first.block!.startTs);
     }
   });
+  it.each(['文。', 'What is a cache?', '我负责后端。'])('keeps the pending system qualifier through mic final %s', (text) => {
+    const first = advanceQuestion(emptyQuestion(), seg('介绍一下你的项目。', 3000));
+    const overlap = advanceQuestion(first, seg(text, 4200, 'me'));
+    const full = advanceQuestion(overlap, seg('重点讲你负责的部分。', 4950));
+    expect(autoQuestion(full)).toBe('介绍一下你的项目。重点讲你负责的部分。');
+    expect(full.block?.startTs).toBe(3000);
+    expect(autoQuestion(advanceQuestion(full, seg('你怎么验证效果？', 8100)))).toBe('你怎么验证效果？');
+  });
   it('keeps a later follow-up open when an earlier microphone result arrives out of order', () => {
     const followup = advanceQuestion(emptyQuestion(), seg('你怎么验证效果？', 9420));
     const lateMic = advanceQuestion(followup, seg('文。', 4820, 'me'));

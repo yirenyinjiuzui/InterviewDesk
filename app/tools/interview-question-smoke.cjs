@@ -85,6 +85,8 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await final('介绍一下你的项目。', 'them', projectStart);
  await final('嗯。', 'me', projectStart + 1100);
  await partial('重点讲');
+ // An ASR misrecognition on the microphone must not detach the live qualifier.
+ await final('文。', 'me', projectStart + 1400);
  await partial('I was', 'me');
  await sleep(2300);
  assert.equal(answers().length,0,'the pending interviewer qualifier still holds dispatch');
@@ -92,11 +94,21 @@ const click=label=>ev(`(()=>{const b=[...document.querySelectorAll('button')].fi
  await sleep(350);
  assert.equal(answers().length,0,'a microphone disconnect must not dispatch before the live qualifier settles');
  await final('重点讲你负责的部分。', 'them', projectStart + 1950);
+ assert.equal(await current(),'介绍一下你的项目。重点讲你负责的部分。');
  // Cloud recognition can deliver both questions before the local settle timer fires.
  await final('你怎么验证效果？', 'them', projectStart + 5100);
  await wait(()=>answers().length===2);
  assert.deepEqual(await ev('[...document.querySelectorAll(".reading-question")].map(el=>el.textContent)'),
    ['介绍一下你的项目。重点讲你负责的部分。', '你怎么验证效果？']);
+ // A brief gap after a mic reply can separate two finals before the first timer fires.
+ await final('What is a cache?', 'them', projectStart + 10000);
+ await final('I can explain.', 'me', projectStart + 10800);
+ assert.equal(answers().length,2,'a mic reply cannot dispatch an early answer');
+ await final('Why?', 'them', projectStart + 11500);
+ await sleep(1200);
+ assert.deepEqual(await ev('[...document.querySelectorAll(".reading-question")].slice(2).map(el=>el.textContent)'),
+   ['What is a cache?', 'Why?']);
+ assert.equal(answers().length,4);
  // Feed the fake audio device through both capture buttons. Each opens its own recognition socket.
  await ev('navigator.mediaDevices.getDisplayMedia = () => navigator.mediaDevices.getUserMedia({audio:true}); true');
  await click('▶ 开始');
