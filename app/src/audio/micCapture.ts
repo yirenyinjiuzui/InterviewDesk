@@ -1,25 +1,16 @@
-import { flushPcmNode } from './flushPcmNode';
+import { PcmCapture } from './pcmCapture';
 
 /**
  * Standard audio-input capture. Used for the user's microphone and, on
  * platforms without Electron loopback, for the other-party channel (including
  * virtual inputs such as BlackHole). Feeds the same 16 kHz PCM worklet.
  */
-export class MicCapture {
-  private ctx: AudioContext | null = null;
-  private stream: MediaStream | null = null;
-  private node: AudioWorkletNode | null = null;
-
-  get running(): boolean {
-    return this.ctx !== null;
-  }
-
-  async start(
+export class MicCapture extends PcmCapture {
+  start(
     deviceId: string | undefined,
     onPcm: (pcm: ArrayBuffer, captureTs: number) => void,
-    options: { audioProcessing?: boolean } = {},
+    options: { audioProcessing?: boolean; onEnded?: () => void } = {},
   ): Promise<void> {
-    if (this.ctx) return;
     const processing = options.audioProcessing ?? true;
     const constraints: MediaStreamConstraints = {
       audio: {
@@ -29,40 +20,7 @@ export class MicCapture {
         autoGainControl: processing,
       },
     };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
-
-    const ctx = new AudioContext({ sampleRate: 16000 });
-    await ctx.audioWorklet.addModule('pcm-worklet.js');
-    const source = ctx.createMediaStreamSource(stream);
-    const node = new AudioWorkletNode(ctx, 'pcm-worklet');
-    node.port.onmessage = ({ data }) => {
-      if (data instanceof ArrayBuffer) onPcm(data, Date.now());
-    };
-    // route through a muted gain so the node is pulled without echoing the mic
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
-    source.connect(node);
-    node.connect(mute);
-    mute.connect(ctx.destination);
-
-    this.ctx = ctx;
-    this.stream = stream;
-    this.node = node;
-  }
-
-  async stop(): Promise<void> {
-    const node = this.node;
-    if (node) await flushPcmNode(node);
-    if (this.node !== node) return;
-    this.node?.port.close();
-    this.node?.disconnect();
-    this.node = null;
-    for (const t of this.stream?.getTracks() ?? []) t.stop();
-    this.stream = null;
-    if (this.ctx) {
-      await this.ctx.close().catch(() => undefined);
-      this.ctx = null;
-    }
+    return this.open(() => navigator.mediaDevices.getUserMedia(constraints), onPcm, options.onEnded);
   }
 }
 

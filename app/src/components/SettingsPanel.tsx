@@ -30,6 +30,9 @@ import {
 } from '../../shared/providerTestRequests';
 import { sanitizeApiKeyInput } from '../../shared/keyInput';
 import { listMics } from '../audio/micCapture';
+import { captureKindForPlatform } from '../../shared/platform';
+import { getSetupDict } from '../onboarding/i18n';
+import { LocalAudioCheck } from './LocalAudioCheck';
 import { useT } from '../i18n';
 import { ConnectionResult } from './providers/ConnectionResult';
 import { connectionResultCopy } from './providers/copy';
@@ -120,6 +123,7 @@ function publicSlot(
  */
 export function SettingsPanel({
   settings,
+  recording = false,
   onSaved,
   onClose,
   onRerunWizard,
@@ -127,6 +131,7 @@ export function SettingsPanel({
   onOpenHelp,
 }: {
   settings: PublicSettings;
+  recording?: boolean;
   onSaved: (s: PublicSettings) => void;
   onClose: () => void;
   /** opens the first-run wizard again (main window stays alive) */
@@ -508,6 +513,8 @@ export function SettingsPanel({
     return p ? presetName(p) : `${model || '—'}`;
   };
 
+  const source = captureKindForPlatform(window.mc.platform);
+  const audioCopy = getSetupDict(t.uiLang).connection;
   const deviceOptions = (
     <>
       <option value="">{t.settings.deviceDefault}</option>
@@ -689,18 +696,24 @@ export function SettingsPanel({
       </div>
 
       <div className="settings-section">{t.settings.audioSection}</div>
+      <div className="settings-hint">{recording ? t.settings.checkBusy : audioCopy.checkHint}</div>
       <div className="settings-row">
-        <label>{t.settings.themDevice}</label>
-        <select value={themDeviceId} onChange={(e) => setThemDeviceId(e.target.value)}>
-          {deviceOptions}
-        </select>
+        <label>{source === 'loopback' ? audioCopy.rowAudio : t.settings.themDevice}</label>
+        {source === 'input' && (
+          <select value={themDeviceId} onChange={(e) => setThemDeviceId(e.target.value)}>
+            {deviceOptions}
+          </select>
+        )}
+        {!recording && <LocalAudioCheck lang={t.uiLang} source={source} deviceId={themDeviceId} />}
       </div>
       <div className="settings-row">
         <label>{t.settings.micDevice}</label>
         <select value={micDeviceId} onChange={(e) => setMicDeviceId(e.target.value)}>
           {deviceOptions}
         </select>
+        {!recording && <LocalAudioCheck lang={t.uiLang} source="mic" deviceId={micDeviceId} />}
       </div>
+      <div className="settings-hint">{audioCopy.micHint}</div>
       <div className="settings-hint">{t.settings.otherHint}</div>
       {onOpenHelp && (
         <div className="settings-row">

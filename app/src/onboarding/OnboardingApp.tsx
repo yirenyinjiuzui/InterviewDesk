@@ -25,6 +25,7 @@ import type {
   ThemeMode,
   UiLang,
 } from '../../shared/protocol';
+import { captureKindForPlatform } from '../../shared/platform';
 import { DOCS, docUrl } from '../../shared/docsLinks';
 import { getSetupDict, type SetupDict } from './i18n';
 import { buildPlanPatch, keyPatchForSlot, mergeKeyPatches, planDefinition, type KeySlot } from '../../shared/onboardingPlans';
@@ -56,17 +57,9 @@ function applyTheme(theme: ThemeMode): void {
   document.documentElement.dataset.theme = resolved;
 }
 
-/** every requirement the chosen plan puts on 「完成」 */
-function completionBlocked(
-  plan: OnboardingPlan,
-  settings: PublicSettings,
-  audioOk: boolean,
-): boolean {
+function missingPlanKeys(plan: OnboardingPlan, settings: PublicSettings): boolean {
   const def = planDefinition(plan);
-  if (plan === 'advanced') return false;
-  if (def.asr && !slotState(settings, def.asr.slot).configured) return true;
-  if (def.llm && !slotState(settings, def.llm.slot).configured) return true;
-  return !audioOk;
+  return [def.asr, def.llm].some((service) => service && !slotState(settings, service.slot).configured);
 }
 
 export function OnboardingApp() {
@@ -77,6 +70,7 @@ export function OnboardingApp() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [audioOk, setAudioOk] = useState(false);
+  const [micOk, setMicOk] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
   const [micDeviceId, setMicDeviceId] = useState('');
   const [themDeviceId, setThemDeviceId] = useState('');
@@ -205,7 +199,7 @@ export function OnboardingApp() {
         buildPlanPatch(plan, {
           micEnabled,
           micDeviceId,
-          themDeviceId: info?.platform === 'darwin' ? themDeviceId : undefined,
+          themDeviceId: captureKindForPlatform(info?.platform ?? window.mcSetup.platform) === 'input' ? themDeviceId : undefined,
           lang,
         }),
       );
@@ -226,8 +220,7 @@ export function OnboardingApp() {
     );
   }
 
-  const blocked = completionBlocked(plan, settings, audioOk);
-  const nextDisabled = step === 4 && blocked;
+  const nextDisabled = step === 4 && missingPlanKeys(plan, settings);
   const stepLabels = [
     t.steps.welcome,
     t.steps.plan,
@@ -302,6 +295,8 @@ export function OnboardingApp() {
             savedUntested={savedUntested}
             audioOk={audioOk}
             onAudioOk={setAudioOk}
+            micOk={micOk}
+            onMicOk={setMicOk}
             micEnabled={micEnabled}
             onMicEnabled={setMicEnabled}
             micDeviceId={micDeviceId}
@@ -317,6 +312,8 @@ export function OnboardingApp() {
             plan={plan}
             settings={settings}
             micEnabled={micEnabled}
+            audioOk={audioOk}
+            micOk={micOk}
             busy={busy}
             error={error}
             onEnter={() => void finish()}

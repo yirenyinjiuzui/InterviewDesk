@@ -30,6 +30,7 @@ import { captureKindForPlatform } from '../shared/platform';
 import { deriveServiceHealth } from '../shared/healthState';
 import { LoopbackCapture } from './audio/loopbackCapture';
 import { MicCapture, listMics } from './audio/micCapture';
+import { CaptureCancelled } from './audio/pcmCapture';
 import { TranscriptPanel } from './components/TranscriptPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ReviewHub } from './components/ReviewHub';
@@ -109,6 +110,7 @@ export function App() {
   }, []);
   const [mics, setMics] = useState<{ deviceId: string; label: string }[]>([]);
   const [micActive, setMicActive] = useState(false);
+  const [audioLost, setAudioLost] = useState({ them: false, me: false });
   const [partials, setPartials] = useState<{ them?: string; me?: string }>({});
   const [sessions, setSessions] = useState<StoredSession[]>([]);
   const [currentId, setCurrentId] = useState<string>('');
@@ -625,6 +627,27 @@ export function App() {
   }, [currentId]);
 
 
+  // A track can end on unplug or loss of permission. Silence and mute are
+  // temporary. Only an explicit user action may reopen either device.
+  const onThemEnded = useCallback(() => {
+    window.mc.captureStopped(currentIdRef.current);
+    setCapturing(false);
+    setPartials((p) => ({ ...p, them: undefined }));
+    setAudioLost((lost) => ({ ...lost, them: true }));
+  }, []);
+  const onMicEnded = useCallback(() => {
+    window.mc.captureChannel('me', false, currentIdRef.current);
+    setMicActive(false);
+    setPartials((p) => ({ ...p, me: undefined }));
+    setAudioLost((lost) => ({ ...lost, me: true }));
+  }, []);
+
+  useEffect(() => () => {
+    for (const cap of [loopbackRef.current, themInputRef.current, micRef.current]) {
+      if (cap?.running) void cap.stop();
+    }
+  }, []);
+
   // Windows: Electron system loopback. macOS/Linux: selected ordinary input
   // (typically a virtual audio device for meeting/system audio).
   const startCapture = useCallback(async () => {
@@ -638,21 +661,26 @@ export function App() {
         await themInputRef.current!.start(
           settingsRef.current?.audio.themDeviceId,
           (buf, ts) => window.mc.sendPcm(buf, ts, 'them', currentIdRef.current),
-          { audioProcessing: false },
+          { audioProcessing: false, onEnded: onThemEnded },
         );
         void listMics().then(setMics).catch(() => undefined);
       } else {
-        await loopbackRef.current!.start((buf, ts) => window.mc.sendPcm(buf, ts, 'them', currentIdRef.current));
+        await loopbackRef.current!.start(
+          (buf, ts) => window.mc.sendPcm(buf, ts, 'them', currentIdRef.current),
+          onThemEnded,
+        );
       }
       window.mc.captureStarted();
       setCapturing(true);
+      setAudioLost((lost) => ({ ...lost, them: false }));
       prewarm(true); // ▶ = the meeting starts — build the KV prefix cache now
     } catch (e) {
+      if (e instanceof CaptureCancelled) return;
       window.mc.captureChannel('them', false, currentIdRef.current);
       setAsr((s) => ({ ...s, lastError: tRef.current.app.captureStartFail((e as Error).message) }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [onThemEnded]);
 
   const stopCapture = useCallback(async () => {
     const cap =
@@ -675,14 +703,20 @@ export function App() {
     }
     try {
       window.mc.captureChannel('me', true, currentIdRef.current);
-      await mic.start(settings?.audio.micDeviceId, (buf, ts) => window.mc.sendPcm(buf, ts, 'me', currentIdRef.current));
+      await mic.start(
+        settings?.audio.micDeviceId,
+        (buf, ts) => window.mc.sendPcm(buf, ts, 'me', currentIdRef.current),
+        { onEnded: onMicEnded },
+      );
       setMicActive(true);
-      if (mics.length === 0) void listMics().then(setMics);
+      setAudioLost((lost) => ({ ...lost, me: false }));
+      if (mics.length === 0) void listMics().then(setMics).catch(() => undefined);
     } catch (e) {
+      if (e instanceof CaptureCancelled) return;
       window.mc.captureChannel('me', false, currentIdRef.current);
       setAsr((s) => ({ ...s, lastError: tRef.current.app.micStartFail((e as Error).message) }));
     }
-  }, [settings, mics]);
+  }, [settings, mics, onMicEnded]);
 
   const translateSegment = useCallback(
     (seg: TranscriptSegment) => {
@@ -730,16 +764,21 @@ export function App() {
       setSettings(updated);
       // if the mic is currently on, restart it on the newly chosen device
       const mic = micRef.current!;
-      if (mic.running) {
+      if (mic.live) {
         await mic.stop();
         window.mc.captureChannel('me', false, currentIdRef.current);
         window.mc.captureChannel('me', true, currentIdRef.current);
         await mic
-          .start(deviceId || undefined, (buf, ts) => window.mc.sendPcm(buf, ts, 'me', currentIdRef.current))
-          .catch(() => { window.mc.captureChannel('me', false, currentIdRef.current); setMicActive(false); });
+          .start(deviceId || undefined, (buf, ts) => window.mc.sendPcm(buf, ts, 'me', currentIdRef.current), { onEnded: onMicEnded })
+          .catch((e) => {
+            if (e instanceof CaptureCancelled) return;
+            window.mc.captureChannel('me', false, currentIdRef.current);
+            setMicActive(false);
+            setAsr((s) => ({ ...s, lastError: tRef.current.app.micStartFail((e as Error).message) }));
+          });
       }
     },
-    [],
+    [onMicEnded],
   );
 
   const selectThemInput = useCallback(async (deviceId: string) => {
@@ -747,7 +786,7 @@ export function App() {
     setSettings(updated);
     settingsRef.current = updated;
     const input = themInputRef.current!;
-    if (input.running) {
+    if (input.live) {
       await input.stop();
       window.mc.captureChannel('them', false, currentIdRef.current);
       window.mc.captureChannel('them', true, currentIdRef.current);
@@ -755,15 +794,16 @@ export function App() {
         .start(
           deviceId || undefined,
           (buf, ts) => window.mc.sendPcm(buf, ts, 'them', currentIdRef.current),
-          { audioProcessing: false },
+          { audioProcessing: false, onEnded: onThemEnded },
         )
         .catch((e) => {
+          if (e instanceof CaptureCancelled) return;
           window.mc.captureStopped(currentIdRef.current);
           setCapturing(false);
           setAsr((s) => ({ ...s, lastError: tRef.current.app.themInputSwitchFail((e as Error).message) }));
         });
     }
-  }, []);
+  }, [onThemEnded]);
 
   const clearTranscript = useCallback(() => {
     updateQuestion(currentIdRef.current, emptyQuestion());
@@ -1085,6 +1125,13 @@ export function App() {
 
       </nav>
 
+      {workspace === 'interview' && (audioLost.them || audioLost.me) && (
+        <div className="kb-notice" role="status">
+          {audioLost.them && <div>{t.app.themEnded}</div>}
+          {audioLost.me && <div>{t.app.micEnded}</div>}
+        </div>
+      )}
+
       {/* grandfathered users (settings.json predates the wizard) get one
           dismissible pointer at the new wizard; wizard-created profiles never
           carry onboarding.migratedFromV1, so they never see it */}
@@ -1184,6 +1231,7 @@ export function App() {
       {showSettings && settings && (
         <SettingsPanel
           settings={settings}
+          recording={capturing || micActive}
           onSaved={(s) => {
             setSettings(s);
             answerLangRef.current = s.llm.answerLang;
