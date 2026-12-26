@@ -10,6 +10,7 @@ const questions = [
   { question: 'main', startMs: 3000, speechEndMs: 7242 },
   { question: 'follow-up', startMs: 9392, speechEndMs: 10876 },
 ];
+const micReply = { startMs: 4696, speechEndMs: 5034 };
 
 function loadPcm() {
   const wav = readFileSync(path.resolve(__dirname, '../../modules/面试转录与持续答/持续答回放.wav'));
@@ -110,6 +111,19 @@ function replayReport({ mode, sampleSha256, startedAt, session, frames, models, 
   if (mode === 'online') assert.ok(batches && batches.main !== batches['follow-up']);
   const trace = session.interviewTrace ?? [];
   const triggers = trace.filter(e => e.kind === 'trigger' && e.source === 'auto');
+  const micFinals = trace.filter(e => e.kind === 'final' && e.speaker === 'me');
+  const mockMicVerified = mode === 'mock' ? micFinals.length === 1 && micFinals[0].continuous === true &&
+    micFinals[0].speechStartTs === startedAt + micReply.startMs &&
+    micFinals[0].speechEndTs === startedAt + micReply.speechEndMs &&
+    Number.isFinite(micFinals[0].at) && micFinals[0].at >= micFinals[0].speechEndTs : undefined;
+  const answers = session.turns.filter(t => t.kind === 'continuous');
+  const matched = new Set();
+  const requestIds = new Set();
+  const duplicates = new Set();
+  for (const t of answers) {
+    if (requestIds.has(t.id)) duplicates.add(t.id);
+    requestIds.add(t.id);
+  }
   const rows = [];
   for (const { question, startMs, speechEndMs } of questions) {
     const origin = startedAt + speechEndMs;
@@ -123,10 +137,12 @@ function replayReport({ mode, sampleSha256, startedAt, session, frames, models, 
     const base = { question, speechEndMs, finalMs: elapsed(final?.at) };
     if (!matches.length) rows.push({ ...base, status: final ? 'missing-trigger' : 'missing-final' });
     for (const trigger of matches) {
-      const turns = session.turns.filter(t => t.kind === 'continuous' && t.batchId === trigger.batchId);
+      const turns = answers.filter(t => t.batchId === trigger.batchId);
       const batch = { ...base, batchId: trigger.batchId, triggerMs: elapsed(trigger.at) };
       const missing = [...models];
       for (const t of turns) {
+        if (matched.has(t) && matches.length === 1) duplicates.add(t.id);
+        matched.add(t);
         const index = missing.indexOf(t.modelName);
         if (index >= 0) missing.splice(index, 1);
         const frame = frames.find(f => f.sessionId === session.id && f.batchId === trigger.batchId && f.requestId === t.id);
@@ -135,15 +151,17 @@ function replayReport({ mode, sampleSha256, startedAt, session, frames, models, 
         const visibleSentenceMs = elapsed(frame?.at);
         const row = { ...batch, requestId: t.id, model: t.modelName, slot: t.visionSlot,
           requestMs, firstTokenMs, visibleSentenceMs };
-        const status = answerStatus(t, final, matches.length > 1, frame, row);
+        const status = duplicates.has(t.id) ? 'duplicate-request' : answerStatus(t, final, matches.length > 1, frame, row);
         rows.push({ ...row, status: index < 0 && status === 'ok' ? 'unexpected-answer' : status });
       }
       for (const model of missing) rows.push({ ...batch, model, status: 'missing-answer' });
     }
   }
-  const ok = triggers.length === questions.length && rows.length === questions.length * models.length &&
-    rows.every(row => row.status === 'ok');
-  return { mode, sampleSha256, sessionId: session.id, triggerCount: triggers.length, rows, ok };
+  // An extra answer with no matching trigger must not disappear from the report.
+  const unmatchedTurns = answers.filter(t => !matched.has(t)).map(t => ({ batchId: t.batchId, requestId: t.id }));
+  const ok = mockMicVerified !== false && !unmatchedTurns.length && triggers.length === questions.length &&
+    rows.length === questions.length * models.length && rows.every(row => row.status === 'ok');
+  return { mode, sampleSha256, sessionId: session.id, triggerCount: triggers.length, mockMicVerified, unmatchedTurns, rows, ok };
 }
 
 // Drive recognition by bytes actually received on each mock PCM socket. The
@@ -156,7 +174,7 @@ async function runReplay({ ev, click, wait, recognitionTasks }) {
   const cues = [
     [[5600, 3000, 4516, '介绍一下你的项目。'], [5600, 5466, 5600, '重点讲', false],
       [7300, 5466, 7242, '重点讲你负责的部分。'], [10900, 9392, 10876, '你怎么验证效果？']],
-    [[5100, 4696, 5034, '嗯。']],
+    [[5100, micReply.startMs, micReply.speechEndMs, '嗯。']],
   ];
   for (const [index, speaker] of ['them', 'me'].entries()) {
     await ev('window.mc.captureChannel(' + JSON.stringify(speaker) + ', true, ' + JSON.stringify(sessionId) + ')');
