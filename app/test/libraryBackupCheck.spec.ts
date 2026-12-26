@@ -181,18 +181,19 @@ it.each(['same text', 'trailing space'] as const)('flags colliding question slot
       expect(database.prepare('SELECT COUNT(*) AS count FROM questions').get()).toHaveProperty('count', 2);
     } finally { database.close(); }
     const sourceBytes = readFileSync(file);
-    // Exercise the actual product's ordinary save in an independent copy,
-    // demonstrating why a readable SQLite layout alone cannot certify recovery.
+    // The actual save used to collapse the two slots in a trial copy.
+    // Require refusal now, and verify both answers and exact bytes remain.
     const trial = join(dir, 'restore-trial.sqlite');
     copyFileSync(file, trial);
     const reopened = new InterviewLibraryStore(trial);
-    try { reopened.save(reopened.get()); } finally { reopened.close(); }
+    try { expect(()=>reopened.save(reopened.get())).toThrow(/题目|question/i); } finally { reopened.close(); }
     const after = new DatabaseSync(trial, {readOnly: true});
     try {
-      expect(after.prepare('SELECT COUNT(*) AS count FROM questions').get()).toHaveProperty('count', 1);
+      expect(after.prepare('SELECT COUNT(*) AS count FROM questions').get()).toHaveProperty('count', 2);
       const remaining = after.prepare('SELECT english FROM questions UNION SELECT english FROM answer_history').all().map(row => row.english);
-      expect(remaining.filter(answer => answer === one || answer === two)).toHaveLength(1);
+      expect(remaining.filter(answer => answer === one || answer === two)).toHaveLength(2);
     } finally { after.close(); }
+    expect(readFileSync(trial)).toEqual(sourceBytes);
     const check = spawnSync(process.execPath, [cli, file], {encoding: 'utf-8', env: {...process.env, TMPDIR:scratch, TEMP:scratch, TMP:scratch}, timeout:15000});
     expect(check.error).toBeUndefined();
     expect(readFileSync(file)).toEqual(sourceBytes);
@@ -219,3 +220,49 @@ it('does not confuse distinct case-sensitive questions in a valid backup', () =>
     expect(readFileSync(file)).toEqual(bytes);
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
+
+it.each([' padded ', '   ', 'first line\nsecond line', 'first line\rsecond line'])(
+  'protects a solitary non-roundtrippable question identity (%s)', (rawQuestion) => {
+    const dir = mkdtempSync(join(tmpdir(), 'meeting-bank-noncanonical-'));
+    const file = join(dir, 'fictional.sqlite');
+    const scratch = join(dir, 'scratch');
+    mkdirSync(scratch);
+    try {
+      const store = new InterviewLibraryStore(file);
+      try {
+        store.save({...store.get(), questions:[question], answers:{[question]:alpha}});
+        store.save({mode:'prepare', questions:[question], answers:{[question]:beta}});
+      } finally { store.close(); }
+      const database = new DatabaseSync(file);
+      try {
+        database.prepare('UPDATE questions SET text=? WHERE text=?').run(rawQuestion, question);
+        database.prepare('UPDATE answer_history SET question=? WHERE question=?').run(rawQuestion, question);
+        expect(database.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');
+      } finally { database.close(); }
+      const original = readFileSync(file);
+      const check = spawnSync(process.execPath,[cli,file],{encoding:'utf-8',
+        env:{...process.env,TMPDIR:scratch,TEMP:scratch,TMP:scratch},timeout:15000});
+      expect(check.error).toBeUndefined();
+      expect(readFileSync(file)).toEqual(original);
+      expect(readdirSync(scratch)).toEqual([]);
+      expect(check.stdout+check.stderr).not.toMatch(/Synthetic answer|secret-fictional|fictional\.sqlite|first line|padded/);
+      const trial = join(dir,'restore-trial.sqlite');
+      copyFileSync(file,trial);
+      const restored = new InterviewLibraryStore(trial);
+      try {
+        const before = restored.get();
+        expect(before.questions).toEqual([rawQuestion]);
+        expect(answerForMaterial(before,rawQuestion,alpha.materialKey)).toEqual(alpha);
+        expect(answerForMaterial(before,rawQuestion,beta.materialKey)).toEqual(beta);
+        // Use the same newline/trim representation as the material panel.
+        const editedQuestions = before.questions.join('\n').replace(/\r\n?/g,'\n').split('\n').map(q=>q.trim()).filter(Boolean);
+        expect(()=>restored.save({...before,questions:editedQuestions})).toThrow(/题目|question/i);
+        expect(()=>restored.save({mode:'prepare',questions:['Other question'],answers:{'Other question':gamma}})).toThrow(/题目|question/i);
+        expect(restored.get()).toEqual(before);
+      } finally { restored.close(); }
+      expect(readFileSync(trial)).toEqual(original);
+      expect(check.status).toBe(1);
+      expect(check.stderr).toMatch(/题目|答案/);
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+  }
+);

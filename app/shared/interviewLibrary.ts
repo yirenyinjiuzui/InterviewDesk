@@ -32,3 +32,19 @@ export function withDefaultResume(session: StoredSession, library?: InterviewLib
     resumeName: library.resumeName, resumeText: library.resumeText, materialSources: { ...result.materialSources, resume: source } };
   return result;
 }
+
+/** The materials editor stores one trimmed question per line. A pre-existing
+ * raw key that changes in that representation cannot safely be rewritten:
+ * both the current and archived answers are keyed by the original text. */
+export function questionIdentityIssue(questions: readonly string[]): 'collision' | 'noncanonical' | undefined {
+  const seen = new Set<string>();
+  for (const question of questions) {
+    const key = question.trim();
+    if (seen.has(key)) return 'collision';
+    seen.add(key);
+  }
+  if (questions.some(question => !question || question !== question.trim() || /[\r\n]/.test(question))) {
+    return 'noncanonical';
+  }
+  return undefined;
+}

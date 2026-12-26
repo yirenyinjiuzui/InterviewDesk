@@ -144,3 +144,22 @@ it('preparing a reduced draft preserves the other role and its saved question ac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('does not introduce an unreadable multi-line question through a new save or preparation', () => {
+  const {root,dir}=folder();
+  const store=new InterviewLibraryStore(join(dir,'library.sqlite'));
+  try {
+    const before=store.get();
+    const text='First line\nSecond line';
+    const answer={english:'Fictional answer',chinese:'虚构答案',materialKey:'fictional'};
+    expect(()=>store.save({questions:[text],answers:{[text]:answer}})).toThrow(/单行|single-line/);
+    expect(()=>store.save({mode:'prepare',questions:[text],answers:{[text]:answer}})).toThrow(/单行|single-line/);
+    expect(store.get()).toEqual(before);
+    store.save({questions:['  First question  ','First question',' ','Second question']});
+    expect(store.get().questions).toEqual(['First question','Second question']);
+  } finally {
+    store.close();
+    if(!resolve(dir).startsWith(root+sep))throw Error('invalid path');
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
