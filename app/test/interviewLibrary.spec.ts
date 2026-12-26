@@ -671,3 +671,72 @@ it.each(['startup', 'live'] as const)('refuses physically reordered history colu
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+it.each(['startup', 'live'] as const)('refuses a restored case-insensitive history key before losing distinct archive questions (%s)', mode => {
+  const {root,dir}=folder();
+  const file=join(dir,'history-collation.sqlite');
+  let store: InterviewLibraryStore | undefined = new InterviewLibraryStore(file);
+  const questions=['Synthetic SQL A', 'Synthetic SQL a'];
+  const previous = questions.map((q,i)=>({english:'Fictional previous '+i,chinese:'虚构原答案 '+i,materialKey:bankMaterialKey('CV','Role A')}));
+  const next = questions.map((q,i)=>({english:'Fictional next '+i,chinese:'虚构新答案 '+i,materialKey:bankMaterialKey('CV','Role B')}));
+  const answers=(values: typeof previous)=>Object.fromEntries(questions.map((q,i)=>[q,values[i]]));
+  try {
+    store.save({questions,answers:answers(previous)});
+    if(mode==='startup'){store.close();store=undefined;}
+    const db=new DatabaseSync(file);
+    db.exec(`CREATE TABLE restored (question TEXT NOT NULL COLLATE NOCASE, material_key TEXT NOT NULL,
+      english TEXT NOT NULL, chinese TEXT NOT NULL, PRIMARY KEY(question, material_key));
+      INSERT INTO restored SELECT * FROM answer_history;
+      DROP TABLE answer_history; ALTER TABLE restored RENAME TO answer_history`);
+    expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');
+    db.close();
+    const before=readFileSync(file);
+    let error: unknown;
+    try {
+      if(!store)store=new InterviewLibraryStore(file);
+      store.save({questions,answers:answers(next)});
+    } catch(e){error=e;}
+    const inspect=new DatabaseSync(file,{readOnly:true});
+    const current=inspect.prepare('SELECT text,english,chinese,material_key AS materialKey FROM questions ORDER BY position').all();
+    const archive=inspect.prepare('SELECT question,english,chinese,material_key AS materialKey FROM answer_history').all();
+    inspect.close();
+    // On the old code both current questions advance, but one old answer is lost.
+    expect.soft({current,archive}).toEqual({current:questions.map((text,i)=>({text,...previous[i]})),archive:[]});
+    expect.soft(error).toBeInstanceOf(Error);
+    expect.soft(String(error)).toMatch(/排序规则|collation/i);
+    expect.soft(readFileSync(file)).toEqual(before);
+    if(mode==='startup')expect.soft(store).toBeUndefined();
+    store?.close();store=undefined;
+    store=new InterviewLibraryStore(join(dir,'valid.sqlite'));
+    for(const values of [previous,next])store.save({questions,answers:answers(values)});
+    store.close();store=new InterviewLibraryStore(join(dir,'valid.sqlite'));
+    for(const [i,q] of questions.entries()){
+      expect(answerForMaterial(store.get(),q,previous[i].materialKey)).toEqual(previous[i]);
+      expect(answerForMaterial(store.get(),q,next[i].materialKey)).toEqual(next[i]);
+    }
+  } finally {store?.close();if(!resolve(dir).startsWith(root+sep))throw Error('invalid path');rmSync(dir,{recursive:true,force:true});}
+});
+
+it('uses exact identity when cleaning history even if a restored column collation differs from its binary primary key', () => {
+  const {root,dir}=folder();const file=join(dir,'history-binary-index.sqlite');
+  let store: InterviewLibraryStore | undefined = new InterviewLibraryStore(file);
+  const questions=['Synthetic Q','Synthetic q'];
+  const prev = questions.map((q,i)=>({english:'Fictional old '+i,chinese:'虚构旧 '+i,materialKey:bankMaterialKey('CV','Role A')}));
+  const next=questions.map((q,i)=>({english:'Fictional new '+i,chinese:'虚构新 '+i,materialKey:bankMaterialKey('CV','Role B')}));
+  try{
+    for(const values of [prev,next])store.save({questions,answers:Object.fromEntries(questions.map((q,i)=>[q,values[i]]))});
+    store.close();store=undefined;
+    const db=new DatabaseSync(file);
+    db.exec(`CREATE TABLE restored (question TEXT NOT NULL COLLATE NOCASE, material_key TEXT NOT NULL, english TEXT NOT NULL, chinese TEXT NOT NULL,
+       PRIMARY KEY(question COLLATE BINARY, material_key COLLATE BINARY));
+       INSERT INTO restored SELECT * FROM answer_history;
+       DROP TABLE answer_history; ALTER TABLE restored RENAME TO answer_history`);
+    expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check','ok');db.close();
+    store=new InterviewLibraryStore(file);
+    store.save({questions:[questions[0]],answers:{[questions[0]]:next[0]}});
+    store.close();store=new InterviewLibraryStore(file);
+    expect.soft(Object.keys(store.get().answerHistory ?? {})).toEqual([questions[0]]);
+    expect(answerForMaterial(store.get(),questions[0],prev[0].materialKey)).toEqual(prev[0]);
+    expect(()=>store!.save({questions:[questions[0]],answers:{[questions[0]]:next[0]}})).not.toThrow();
+  }finally{store?.close();if(!resolve(dir).startsWith(root+sep))throw Error('invalid path');rmSync(dir,{recursive:true,force:true});}
+});
