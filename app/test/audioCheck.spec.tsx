@@ -43,7 +43,7 @@ class Worklet {
 const media = {
   getDisplayMedia: vi.fn(async () => stream()),
   getUserMedia: vi.fn(async () => stream()),
-  enumerateDevices: vi.fn(async () => []),
+  enumerateDevices: vi.fn(async () => [{ kind: 'audioinput', deviceId: 'second', label: 'Second' }]),
 };
 const defaults = defaultSettings('win32');
 const settings = {
@@ -211,4 +211,38 @@ it('ignores mute and only closes the lost channel until a manual restart', async
   expect(container.textContent).not.toContain('采集已中断');
   expect(bridge.llmAsk).not.toHaveBeenCalled();
   expect(bridge.llmCancel).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['win32', '🎤麦克风', '🎤录音中'],
+  ['darwin', '▶ 开始', '● 停止'],
+  ['win32', '🎤麦克风', '笔试'],
+  ['darwin', '▶ 开始', '笔试'],
+  ['win32', '🎤麦克风', 'unmount'],
+])('does not reopen a device when switching %s %s and then choosing %s during flush', async (platform, start, stop) => {
+  const setSettings = vi.fn(async (patch) => ({
+    ...settings, audio: { ...settings.audio, ...patch.audio }, ui: { ...settings.ui, ...patch.ui },
+  }));
+  vi.stubGlobal('mc', { ...bridge, platform, setSettings });
+  const first = stream();
+  media.getUserMedia.mockResolvedValueOnce(first);
+  await act(async () => root.render(<App />));
+  await click(start);
+  const port = nodes[0].port;
+  const flush = port.postMessage;
+  const hold = vi.fn(() => true);
+  port.postMessage = hold;
+  const input = container.querySelector<HTMLSelectElement>('select.mic-select')!;
+  await act(async () => {
+    input.value = 'second';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(hold).toHaveBeenCalledOnce();
+  if (stop === 'unmount') await act(async () => root.render(null));
+  else await click(stop);
+  await act(async () => { flush(); });
+  expect(first.audio.stop).toHaveBeenCalledOnce();
+  expect(media.getUserMedia).toHaveBeenCalledOnce();
+  expect(bridge.captureChannel.mock.calls.filter(([, active]) => active)).toHaveLength(1);
+  expect(close).toHaveBeenCalledOnce();
 });
