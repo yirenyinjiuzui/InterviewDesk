@@ -39,6 +39,11 @@ export class SseParser {
   private buf = '';
   done = false;
 
+  /** Emit a final data line even if the peer did not send its trailing newline. */
+  finish(chunk = ''): string[] {
+    return this.push(chunk + '\n');
+  }
+
   push(chunk: string): string[] {
     if (this.done) return [];
     this.buf += chunk;
@@ -145,6 +150,7 @@ export async function chatStream(
   signal?: AbortSignal,
 ): Promise<ChatResult> {
   const url = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  signal?.throwIfAborted();
   const res = await fetch(url, {
     method: 'POST',
     headers: {
@@ -158,6 +164,9 @@ export async function chatStream(
       temperature: 0.5,
     }),
     signal,
+  }).catch((error: unknown) => {
+    signal?.throwIfAborted();
+    throw new IncompleteChatError('network', '', error);
   });
 
   if (!res.ok) {
@@ -166,26 +175,109 @@ export async function chatStream(
   }
   if (!res.body) throw new Error('LLM response has no body');
 
-  const parser = new SseParser();
+  const output = new CompletionStream((text) => { signal?.throwIfAborted(); callbacks.onDelta(text); });
   const decoder = new TextDecoder();
-  let full = '';
-  let usage: ChatUsage | undefined;
   const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    for (const payload of parser.push(decoder.decode(value, { stream: true }))) {
-      const delta = extractDelta(payload);
-      if (delta) {
-        full += delta;
-        callbacks.onDelta(delta);
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      let read: Awaited<ReturnType<typeof reader.read>>;
+      try {
+        read = await reader.read();
+      } catch (error) {
+        signal?.throwIfAborted();
+        return output.result(error);
       }
-      const u = extractUsage(payload);
-      if (u) usage = u;
+      signal?.throwIfAborted();
+      if (read.done) {
+        output.finish(decoder.decode());
+        break;
+      }
+      output.push(decoder.decode(read.value, { stream: true }));
+      if (output.done) break;
     }
-    if (parser.done) break;
+    signal?.throwIfAborted();
+    return output.result();
+  } finally {
+    // Do not keep listening after [DONE] or cancellation. A transport cleanup
+    // error must not replace the application-level outcome.
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  return { text: full, usage };
+}
+
+function completionReason(payload: unknown): string | undefined {
+  const value = (payload as { choices?: { finish_reason?: unknown }[] } | null)?.choices?.[0]?.finish_reason;
+  return typeof value === 'string' && value.trim() ? value.trim().toLowerCase() : undefined;
+}
+
+const completeReasons = new Set(['stop', 'end_turn', 'stop_sequence', 'eos', 'eos_token']);
+const lengthReasons = new Set(['length', 'max_tokens']);
+
+export class IncompleteChatError extends Error {
+  constructor(public readonly reason: 'eof' | 'network' | 'length' | 'provider',
+    public readonly partialText: string, cause?: unknown) {
+    super(reason, { cause });
+    this.name = 'IncompleteChatError';
+  }
+}
+
+/** Track completion independently of text; a delta or a bare EOF is not a
+ * provider acknowledgment. Explicit reasons take precedence over [DONE]. */
+export class CompletionStream {
+  private readonly parser = new SseParser();
+  private text = '';
+  private usage?: ChatUsage;
+  private reason?: string;
+  private providerError = false;
+
+  constructor(private readonly onDelta: (text: string) => void) {}
+  get done(): boolean { return this.providerError || this.parser.done; }
+  push(chunk: string): void { this.consume(this.parser.push(chunk)); }
+  finish(chunk: string): void { this.consume(this.parser.finish(chunk)); }
+
+  private consume(payloads: string[]): void {
+    for (const payload of payloads) {
+      if (this.providerError) return;
+      if (/^(?:ping|keep-alive)$/i.test(payload)) continue;
+      // Never join fragments across a lost frame, even if a later [DONE] arrives.
+      let frame;
+      try { frame = JSON.parse(payload); } catch {
+        this.providerError = true;
+        return;
+      }
+      if (frame?.error) {
+        this.providerError = true;
+        return;
+      }
+      const reason = completionReason(frame);
+      // Preserve the first terminal reason; usage-only chunks lack a choice.
+      this.reason ??= reason;
+      const delta = frame?.choices?.[0]?.delta?.content ?? frame?.choices?.[0]?.message?.content;
+      if (typeof delta === 'string' && delta) {
+        this.text += delta;
+        this.onDelta(delta);
+      }
+      if (frame?.usage) this.usage = frame.usage;
+    }
+  }
+
+  result(transportError?: unknown): ChatResult {
+    if (this.providerError) throw new IncompleteChatError('provider', this.text);
+    if (this.reason && lengthReasons.has(this.reason)) throw new IncompleteChatError('length', this.text);
+    if (this.reason ? !completeReasons.has(this.reason) : !this.done) {
+      throw new IncompleteChatError(this.reason ? 'provider' : transportError ? 'network' : 'eof', this.text, transportError);
+    }
+    return { text: this.text, usage: this.usage };
+  }
+}
+
+/** Validate non-streamed interview answers when the service supplies a reason. */
+export function validateInterviewCompletion(jsonBody: string, text: string): void {
+  let payload: unknown;
+  try { payload = JSON.parse(jsonBody); } catch { return; }
+  const reason = completionReason(payload);
+  if (reason && !completeReasons.has(reason)) throw new IncompleteChatError(lengthReasons.has(reason) ? 'length' : 'provider', text);
 }
 
 /** Pull the usage object from an SSE payload if present (DeepSeek final chunk). */
