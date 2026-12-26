@@ -77,6 +77,14 @@ it.each([['=', '!=', 'segment'], ['!=', '=', 'continuous']] as const)(
   },
 );
 
+it('routes spaced logical negation to fresh generation in continuous mode', async () => {
+  fixture.question = 'What does if (ready) do?';
+  ask('What does if (! ready) do?', 'continuous');
+  await vi.waitFor(() => expect(fixture.generate).toHaveBeenCalledOnce());
+  expect(fixture.judge).not.toHaveBeenCalled();
+  expect(fixture.send).toHaveBeenCalledWith(IPC.llmEvent, expected('新的模拟回答。'));
+});
+
 it('still emits a saved answer from the real handler when the operator matches', () => {
   fixture.question = 'Which SQL rows satisfy a != b?';
   ask('Which SQL rows satisfy a ！＝ b?', 'segment');

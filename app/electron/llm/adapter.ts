@@ -232,15 +232,24 @@ export class CompletionStream {
   private providerError = false;
 
   constructor(private readonly onDelta: (text: string) => void) {}
-  get done(): boolean { return this.parser.done; }
+  get done(): boolean { return this.providerError || this.parser.done; }
   push(chunk: string): void { this.consume(this.parser.push(chunk)); }
   finish(chunk: string): void { this.consume(this.parser.finish(chunk)); }
 
   private consume(payloads: string[]): void {
     for (const payload of payloads) {
+      if (this.providerError) return;
+      if (/^(?:ping|keep-alive)$/i.test(payload)) continue;
+      // Never join fragments across a lost frame, even if a later [DONE] arrives.
       let frame;
-      try { frame = JSON.parse(payload); } catch { continue; }
-      if (frame?.error) this.providerError = true;
+      try { frame = JSON.parse(payload); } catch {
+        this.providerError = true;
+        return;
+      }
+      if (frame?.error) {
+        this.providerError = true;
+        return;
+      }
       const reason = completionReason(frame);
       // Preserve the first terminal reason; usage-only chunks lack a choice.
       this.reason ??= reason;

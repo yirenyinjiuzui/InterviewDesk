@@ -71,6 +71,18 @@ it('emits interruption, not done, and never launches translation repair for an i
   expect(fetch).toHaveBeenCalledOnce();
 });
 
+it('signals interruption in continuous mode when a broken answer frame precedes DONE', async () => {
+  const body = frame('我会先') + 'data: {"choices":[{"delta":{"content":"检查日志。"}}\n\ndata: [DONE]\n\n';
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(body)));
+  fixture.handlers.get(IPC.llmAsk)!({}, {
+    requestId: 'broken', mode: 'continuous', question: 'How would you start?', recentTranscript: [], answerLang: 'chinese',
+  });
+  await vi.waitFor(() => expect(events('broken').at(-1)).toMatchObject({
+    kind: 'error', incomplete: true, partialText: '我会先',
+  }));
+  expect(events('broken').some((ev) => ev.kind === 'done')).toBe(false);
+});
+
 it('keeps the primary text when English succeeds but repair translation itself interrupts', async () => {
   const original = 'I would start by checking the mocked inputs.';
   const fetch = vi.fn()

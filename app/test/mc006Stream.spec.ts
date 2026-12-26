@@ -56,6 +56,18 @@ it.each([['length', 'length'], ['max_tokens', 'length'], ['content_filter', 'pro
   },
 );
 
+it.each(['data: [DONE]', finish('stop')])('rejects a broken data frame even before %s', async (end) => {
+  const onDelta = vi.fn();
+  fixture([encoder.encode(delta('first') + 'data: {"choices":[\n\n'), encoder.encode(delta('last') + end)]);
+  await expect(chatStream(cfg, [], { onDelta })).rejects.toMatchObject({ reason: 'provider', partialText: 'first' });
+  expect(onDelta).toHaveBeenCalledExactlyOnceWith('first');
+});
+
+it('allows SSE comments, empty events and keepalives between answer fragments', async () => {
+  fixture([encoder.encode(delta('a') + ': ping\n\ndata:\n\ndata: ping\n\n' + delta('b') + 'data: [DONE]')]);
+  await expect(chatStream(cfg, [], { onDelta: vi.fn() })).resolves.toMatchObject({ text: 'ab' });
+});
+
 it('keeps the data received before a network error and identifies the cause', async () => {
   fixture([encoder.encode(delta('received'))], true);
   await expect(chatStream(cfg, [], { onDelta: vi.fn() })).rejects.toMatchObject({ reason: 'network', partialText: 'received' });

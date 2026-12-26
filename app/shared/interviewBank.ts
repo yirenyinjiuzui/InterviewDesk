@@ -31,6 +31,14 @@ export function validAnswerLanguages(english: string, chinese: string): boolean 
   return hasEnglishSpeech(english) && /\p{Script=Han}/u.test(chinese);
 }
 
+export function validBankAnswerFields(english: string, chinese: string): boolean {
+  // A bare language heading is not an answer. Ignore a leading
+  // label for validation only, never remove it from stored text.
+  const englishBody = english.replace(/^\s*[*#【]*(?:英文答案|English answer|Answer in English)\s*[:：】][*\s]*/i, '');
+  const chineseBody = chinese.replace(/^\s*[*#【]*(?:中文翻译|中文译文|Chinese translation)\s*[:：】][*\s]*/i, '');
+  return validAnswerLanguages(englishBody, chineseBody);
+}
+
 export function parseBankAnswer(text: string, materialKey: string): InterviewBankAnswer {
   const { english, chinese } = splitSpokenAnswer(text);
   if (!validAnswerLanguages(english, chinese)) {
@@ -78,9 +86,8 @@ export function wouldTruncateSavedAnswer(library: Pick<InterviewLibrary, 'answer
 export function readyBankAnswers(library: InterviewLibrary, materialKey: string, generalKey?: string) {
   return library.questions.flatMap((question) => {
     const answer = answerForMaterial(library, question, materialKey, generalKey);
-    if (!answer || !validAnswerLanguages(answer.english, answer.chinese)) return [];
-    const clean = splitSpokenAnswer(bankAnswerText(answer, 'english'));
-    return validAnswerLanguages(clean.english, clean.chinese) ? [{ question, answer: { ...answer, ...clean } }] : [];
+    // Generated text was split on import. Stored fields may contain literal headings.
+    return answer && validBankAnswerFields(answer.english, answer.chinese) ? [{ question, answer }] : [];
   });
 }
 
@@ -108,10 +115,10 @@ function bankTerms(text: string): string {
       const right = canonical.slice(index + symbol.length).match(/^\s*([\w.$]+)/u)?.[1];
       return left && right ? [symbol, left, right] : [symbol];
     });
-  const negation = [...canonical.matchAll(/\b(?:cannot|not|never|without|no|neither|nor)\b|n't\b|没有|不能|无法|并非|不是|不|没|非|(?<![\p{L}\p{N}])!(?=[\w(])/gu)]
+  const negation = [...canonical.matchAll(/\b(?:cannot|not|never|without|no|neither|nor)\b|n't\b|没有|不能|无法|并非|不是|不|没|非|(?<![\p{L}\p{N}])!(?=\s*[\w(])/gu)]
     .map(({ 0: token, index }) => {
       // Compare the immediate target too, not just the presence/count of negation.
-      const target = canonical.slice(index + token.length).match(/^\s*\(?([\w.$]+|\p{Script=Han}{1,2})/u)?.[1];
+      const target = canonical.slice(index + token.length).match(/^\s*(?:\(\s*)?([\w.$]+|\p{Script=Han}{1,2})/u)?.[1];
       return [token === "n't" || token === 'cannot' ? 'not' : token, target ?? ''];
     });
   return JSON.stringify([symbols, negation]);

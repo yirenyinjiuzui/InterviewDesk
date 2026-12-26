@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { InterviewLibraryPanel } from '../src/components/InterviewLibraryPanel';
 import { I18nProvider } from '../src/i18n';
 import { readPickedDocument } from '../electron/docparse';
-import { bankMaterialKey } from '../shared/interviewBank';
+import { bankMaterialKey, matchBankAnswer } from '../shared/interviewBank';
 import { InterviewLibraryStore } from '../electron/interviewLibrary';
 
 describe('Interview materials import retry', () => {
@@ -950,6 +950,10 @@ describe('Interview materials import retry', () => {
       store.close(); store = new InterviewLibraryStore(file);
       expect.soft(store.get().answers?.[question]).toEqual({ ...savedB, english: english2, chinese: chinese2 });
       expect.soft(store.get().answerHistory?.[question]).toContainEqual(expectedA);
+      const reopened = store.get();
+      expect.soft(matchBankAnswer(question, reopened, savedA.materialKey)?.answer).toEqual(expectedA);
+      expect.soft(matchBankAnswer(question, reopened, savedB.materialKey)?.answer)
+        .toEqual({ ...savedB, english: english2, chinese: chinese2 });
       await mount(a, 'A reopened');
       expect.soft(editor('english').value).toBe(english);
       expect.soft(editor('chinese').value).toBe(chinese);
