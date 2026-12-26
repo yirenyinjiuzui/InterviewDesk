@@ -99,6 +99,14 @@ export class InterviewLibraryStore {
     ))) {
       throw new Error('历史答案表主键定义异常，已暂停操作以保留原答案。请备份后核对。 / Invalid answer history primary key; operation refused to preserve original answers. Back up and review.');
     }
+    // The backup checker requires the canonical history column layout.
+    // A restored table can pass quick_check while swapping the languages
+    // or material keys by position during archival. Do not repair it in place.
+    if (columns.length && (columns.length !== textColumns.answer_history.length || columns.some((col, i) =>
+      col.name !== textColumns.answer_history[i] || col.hidden !== 0
+    ))) {
+      throw new Error('历史答案表字段顺序异常，已暂停操作以保留原答案。请备份后核对。 / Invalid answer history column layout; operation refused to preserve original answers. Back up and review.');
+    }
     // Archival uses INSERT OR REPLACE. An additional unique index (for
     // example on question alone) can silently evict a different material
     // version. Match the backup check before migration and under write lock.
@@ -207,7 +215,7 @@ export class InterviewLibraryStore {
         }
       }
       // Archive the previous per-question slots before replacing them, including 0.3.17 data.
-      this.db.exec("INSERT OR REPLACE INTO answer_history SELECT text, material_key, english, chinese FROM questions WHERE english <> '' OR chinese <> ''");
+      this.db.exec("INSERT OR REPLACE INTO answer_history (question, material_key, english, chinese) SELECT text, material_key, english, chinese FROM questions WHERE english <> '' OR chinese <> ''");
       this.db.exec('DELETE FROM questions');
       const insert = this.db.prepare('INSERT INTO questions (position, text, english, chinese, material_key) VALUES (?, ?, ?, ?, ?)');
       questions.forEach((q, i) => insert.run(i, q, answers[q]?.english ?? '', answers[q]?.chinese ?? '', answers[q]?.materialKey ?? ''));
