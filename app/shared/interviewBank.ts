@@ -71,6 +71,18 @@ export function answerForMaterial(library: Pick<InterviewLibrary, 'answers' | 'a
     ?? (generalKey && prepareWithoutJob(question) ? versions.find((a) => a?.materialKey === generalKey) : undefined);
 }
 
+export function isOneLanguageAnswer(answer: InterviewBankAnswer): boolean {
+  return Boolean(answer.english.trim()) !== Boolean(answer.chinese.trim());
+}
+
+/** A one-language draft can be saved for new material, but must not silently
+ * replace a complete saved answer for the same question and material slot. */
+export function wouldTruncateSavedAnswer(library: Pick<InterviewLibrary, 'answers' | 'answerHistory'>, question: string, answer: InterviewBankAnswer): boolean {
+  if (!isOneLanguageAnswer(answer)) return false;
+  const existing = answerForMaterial(library, question, answer.materialKey);
+  return Boolean(existing && validAnswerLanguages(existing.english, existing.chinese));
+}
+
 export function readyBankAnswers(library: InterviewLibrary, materialKey: string, generalKey?: string) {
   return library.questions.flatMap((question) => {
     const answer = answerForMaterial(library, question, materialKey, generalKey);
