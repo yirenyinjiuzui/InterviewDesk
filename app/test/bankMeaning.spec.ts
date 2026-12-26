@@ -31,6 +31,9 @@ it.each([['!=', '='], ['=', '!='], ['<>', '='], ['<', '<='], ['>', '>='], ['<=',
 it.each([
   ['Could you explain why retries aren’t allowed?', 'Could you explain why retries are allowed?'],
   ['Does this transaction never retry after timeout?', 'Does this transaction retry after timeout?'],
+  ['What does if (! ready) do?', 'What does if (ready) do?'],
+  ['What does if (ready) do?', 'What does if (! ready) do?'],
+  ['What does if (! (a && b)) do?', 'What does if ((a && b)) do?'],
   ['Explain TCPIP routing?', 'Explain TCP/IP routing?'],
   ['Explain C# memory management?', 'Explain C++ memory management?'],
   ['Where is the SQL row not excluded?', 'Where is the SQL row excluded?'],
@@ -41,6 +44,8 @@ it.each([
 });
 
 it.each([
+  ['What does if (! ready) do?', 'What does if (!ready) do?'],
+  ['What does if (！ ( ready )) do?', 'What does if (!(ready)) do?'],
   [rows('!='), rows('！＝')], [rows('<>'), rows('!=')], [rows('<='), rows('≤')], [rows('>='), rows('≥')],
   ['Could you explain C++ memory management?', 'Explain Ｃ＋＋ memory management.'],
   ['Could you explain C# memory management?', 'Explain Ｃ＃ memory management.'],
@@ -54,6 +59,26 @@ it('preserves the normal semantic paraphrase check for compatible questions', as
   expect(await semantic('How would you describe C++ move semantics?', 'Explain C++ moves and their purpose.'))
     .toEqual({ question: 'Explain C++ moves and their purpose.', text: answer.chinese });
   expect(interviewChat).toHaveBeenCalledOnce();
+});
+
+it('skips a bare language label even when the other field is complete', () => {
+  const question = 'Describe the report sections.';
+  const bank = library(question);
+  for (const empty of [{ english: 'English answer:' }, { chinese: '中文翻译：' }]) {
+    bank.answers![question] = { ...answer, ...empty };
+    expect(matchBankAnswer(question, bank, key)).toBeUndefined();
+  }
+});
+
+it('keeps user-authored headings when a paraphrase uses a structured answer', async () => {
+  const saved = 'Describe the report sections.';
+  const bank = library(saved);
+  const chinese = '我说明报告的各部分。\n备注：给出可复现的示例。\n结果：保留原始指标。';
+  bank.answers![saved] = { ...answer, chinese };
+  const result = await semanticBankAnswer(settings, bank,
+    { question: 'How is the report organized?', requestId: 'fixture', mode: 'continuous', recentTranscript: [] },
+    new AbortController().signal);
+  expect(result?.text).toBe(chinese);
 });
 
 it('offers only compatible bilingual aliases to semantic matching', async () => {

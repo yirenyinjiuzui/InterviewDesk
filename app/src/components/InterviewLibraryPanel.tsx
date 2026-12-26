@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { InterviewBankAnswer, InterviewLibrary, InterviewLibraryUpdate, PersonalInfo, PersonalInfoCategory, StoredSession } from '../../shared/protocol';
 import { LEGACY_GLOBAL_SOURCE, questionIdentityIssue } from '../../shared/interviewLibrary';
 import { PERSONAL_INFO_CATEGORIES } from '../../shared/sessionMaterials';
-import { answerForMaterial, bankMaterialKey, generalBankKey, validAnswerLanguages, parseBankAnswer, bankAnswerText, wouldTruncateSavedAnswer } from '../../shared/interviewBank';
+import { answerForMaterial, bankMaterialKey, generalBankKey, validBankAnswerFields, parseBankAnswer, bankAnswerText, wouldTruncateSavedAnswer } from '../../shared/interviewBank';
 import { technicalKnowledge } from '../../shared/technicalKnowledge';
 import { useT } from '../i18n';
 import { formatReviewTime } from './ReviewTranscriptExport';
@@ -85,7 +85,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
     const savedAnswer = currentAnswer(question, library.answers ?? {});
     const hasSavedAnswer = library.answers != null && Object.hasOwn(library.answers, question) && Boolean(library.answers[question]);
     const hasHistory = library.answerHistory != null && Object.hasOwn(library.answerHistory, question) && Boolean(library.answerHistory[question]?.length);
-    const status = savedAnswer && validAnswerLanguages(savedAnswer.english, savedAnswer.chinese) ? 'ready'
+    const status = savedAnswer && validBankAnswerFields(savedAnswer.english, savedAnswer.chinese) ? 'ready'
       : hasSavedAnswer || hasHistory ? 'outdated' : 'pending';
     return { question, answer, status, practiceAnswer: status === 'ready' ? savedAnswer : undefined } as const;
   });
@@ -190,11 +190,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
           // headings such as "Notes:" or "Chinese translation:" without warning.
           if (manuallyEditedQuestions.current.has(question)) {
             const english = answer.english.trim(), chinese = answer.chinese.trim();
-            // A bare language heading is not an answer. Ignore a leading
-            // label for validation only, never remove it from stored text.
-            const englishBody = english.replace(/^\s*[*#【]*(?:英文答案|English answer|Answer in English)\s*[:：】][*\s]*/i, '');
-            const chineseBody = chinese.replace(/^\s*[*#【]*(?:中文翻译|中文译文|Chinese translation)\s*[:：】][*\s]*/i, '');
-            if (!validAnswerLanguages(englishBody, chineseBody)) {
+            if (!validBankAnswerFields(english, chinese)) {
               throw new Error(zh ? '请在英文答案和中文翻译中分别填写对应语言后重试。'
                 : 'Enter the corresponding language in each answer field and retry.');
             }
@@ -238,7 +234,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       [question]: { english: currentAnswer(question, old)?.english ?? '', chinese: currentAnswer(question, old)?.chinese ?? '', [field]: text, materialKey } }));
   };
   const preparationWouldReplaceDraft = entries.some(({ question, answer }) =>
-    hasOtherMaterialDraft(question) && (!answer || !validAnswerLanguages(answer.english, answer.chinese)));
+    hasOtherMaterialDraft(question) && (!answer || !validBankAnswerFields(answer.english, answer.chinese)));
   const prepareAll = async () => {
     if (preparationWouldReplaceDraft) { setMessage(otherDraftMessage); return; }
     if (!checkLibraryIdentity()) return;
@@ -249,7 +245,7 @@ export function InterviewLibraryPanel({ library, sessions, current, hasLegacyFil
       for (const question of questions) {
         if (!preparing.current) break;
         const prepared = currentAnswer(question, next);
-        if (!prepared || !validAnswerLanguages(prepared.english, prepared.chinese)) {
+        if (!prepared || !validBankAnswerFields(prepared.english, prepared.chinese)) {
           preparationId.current = `prepare-${Date.now()}-${completed}`;
           setMessage(zh ? `正在准备 ${completed + 1} / ${questions.length}` : `Preparing ${completed + 1} / ${questions.length}`);
           const answer = await window.mc.prepareBankAnswer({ requestId: preparationId.current, question,
