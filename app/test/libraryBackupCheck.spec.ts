@@ -21,6 +21,8 @@ it.each([
   ['empty', true, /题目 0；当前答案记录 0；历史答案记录 0/],
   ['uninitialized', false, /没有唯一的初始化/],
   ['orphan', false, /找不到对应题目/],
+  ['same-slot-conflict', false, /同一资料.*答案冲突/],
+  ['same-slot-identical', true, /题目 1；当前答案记录 1；历史答案记录 2/],
   ['truncated', false, /无法读取|结构检查/],
   ['zero-bytes', false, /不是可读取/],
   ['unrelated', false, /不是当前版本/],
@@ -60,6 +62,14 @@ it.each([
             store.save({ mode: 'prepare', questions: [question], answers: { [question]: answer } });
           }
         } finally { store.close(); }
+        if (scenario === 'same-slot-conflict' || scenario === 'same-slot-identical') {
+          const db = new DatabaseSync(file);
+          try {
+            db.prepare('INSERT INTO answer_history VALUES (?,?,?,?)')
+              .run(question, beta.materialKey, scenario === 'same-slot-conflict' ? 'Conflicting synthetic answer' : beta.english, beta.chinese);
+            expect(db.prepare('PRAGMA quick_check').get()).toHaveProperty('quick_check', 'ok');
+          } finally { db.close(); }
+        }
         if (scenario === 'uninitialized' || scenario === 'orphan' || scenario === 'wal-header') {
           const db = new DatabaseSync(file);
           if (scenario === 'uninitialized') db.exec('DELETE FROM profile');
