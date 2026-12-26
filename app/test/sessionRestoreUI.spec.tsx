@@ -392,3 +392,52 @@ it('preserves per-session drafts across tray navigation and capture and leaves f
     else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal;
   }
 });
+
+
+it('blocks ambiguous pinned-script IDs on restore, and removes only one valid copy after reopen', async () => {
+  const file = join(dir, 'sessions.json');
+  const second = { id: 'duplicate', title: 'Same title', text: 'Fictional second script' };
+  const other = { id: 'duplicate', title: 'Same title', text: 'Other interview script' };
+  const history: SessionsFile = { sessions: [
+    { id: 'A', name: 'Fictional A', createdAt: 1, turns: [], segments: [], scripts: [
+      { id: 'duplicate', title: 'Same title', text: 'Fictional first script' }, second ] },
+    { id: 'B', name: 'Fictional B', createdAt: 2, turns: [], segments: [], scripts: [other] },
+    { id: 'W', name: 'Fictional written', createdAt: 3, workspace: 'written', turns: [], segments: [] },
+  ], currentId: 'A' };
+  const original = Buffer.from(JSON.stringify(history));
+  writeFileSync(file, original);
+  const store = new SessionStore(file);
+  const settings = new SettingsStore(join(dir, 'settings.json'), plainCipher).getPublic();
+  const saveSessions = vi.fn(async (data: SessionsFile) => store.save(data));
+  const subscribe = () => () => undefined;
+  vi.stubGlobal('mc', {
+    platform: 'win32', getSettings: async () => settings, loadSessions: async () => store.loadForRenderer(),
+    getLibrary: async () => ({ resumeName: '', resumeText: '', resumeSource: '', questions: [] }),
+    saveSessions, onAsrEvent: subscribe, onCaptureTrace: subscribe, onLlmEvent: subscribe,
+    onShotHotkey: subscribe, onTrayCommand: subscribe, asrReplay: async () => ({}), prewarm: vi.fn(),
+  });
+  await act(async () => root.render(<App />));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Cannot read session history');
+  expect(container.querySelector('.pinned-script')).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(saveSessions).not.toHaveBeenCalled();
+  expect(readFileSync(file)).toEqual(original);
+
+  // A separately corrected synthetic copy can reopen. Equal titles and IDs
+  // in different sessions are allowed; only the selected copy is removed.
+  await act(async () => root.unmount());
+  history.sessions[0].scripts![0].id = 'first';
+  const corrected = Buffer.from(JSON.stringify(history));
+  writeFileSync(file, corrected);
+  root = createRoot(container);
+  await act(async () => root.render(<App />));
+  expect(container.querySelectorAll('.pinned-script')).toHaveLength(2);
+  expect(readFileSync(file)).toEqual(corrected);
+  const remove = [...container.querySelectorAll<HTMLButtonElement>('.pinned-script button')]
+    .find(button => button.textContent === '移除讲稿' || button.textContent === 'Remove script')!;
+  await act(async () => remove.click());
+  await act(async () => vi.advanceTimersByTimeAsync(401));
+  expect(new SessionStore(file).load()).toEqual({ ...history, sessions: [
+    { ...history.sessions[0], scripts: [second] }, history.sessions[1], history.sessions[2],
+  ] });
+});
