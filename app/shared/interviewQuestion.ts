@@ -1,5 +1,5 @@
 import { appendSegment, DEFAULT_APPEND_OPTIONS, type TranscriptSegment } from './transcript';
-import { isLikelyQuestion, isOnlySmalltalk } from './textHeuristics';
+import { isLikelyQuestion, isOnlySmalltalk, isUnfinishedQuestion } from './textHeuristics';
 
 export interface InterviewQuestionState {
   block?: TranscriptSegment;
@@ -75,8 +75,10 @@ export function advanceQuestion(state: InterviewQuestionState, seg: TranscriptSe
   }
   if (isOnlySmalltalk(seg.text) || isAcknowledgement(seg.text) || isScreenCheckOnly(seg.text)) return { ...state, seen };
   const topicChange = /(?:next question|moving on|another question|change (?:the )?topic|下一个问题|换个话题|另外一个问题)/i.test(seg.text);
-  // A mic final can separate turns, but may overlap a still-pending system qualifier.
-  const canContinue = !state.closed || (isQualifier(seg.text) && !!autoQuestion(state));
+  // A mic final can separate turns, but may overlap an unfinished system question or qualifier.
+  const canContinue = !state.closed || (state.block && state.handledKey !== questionKey(state) &&
+    (isUnfinishedQuestion(state.block.text) || (isQualifier(seg.text) &&
+      (state.editedText !== undefined || isLikelyQuestion(state.block.text)))));
   const merged = state.block && canContinue && !topicChange && !startsSeparateQuestion(state.block, seg.text, seg.startTs)
     ? appendSegment([state.block], seg) : [seg];
   const continuing = merged.length === 1 && merged[0] !== seg;
