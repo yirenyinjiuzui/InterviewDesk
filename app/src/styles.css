@@ -1265,3 +1265,12 @@ body {
 
 /* Search highlights are display-only and use the same contrast in both themes. */
 .review-search-hit { background: #f9d96f; color: #262113; border-radius: 2px; }
+
+.review-hub.material-dialog { padding: 18px; width: min(440px, calc(100vw - 32px)); }
+.review-heading { display: flex; align-items: center; justify-content: space-between; }
+.review-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr)); gap: 10px; }
+.review-options > .btn, .review-options > div > .btn:first-child {
+  width: 100%; min-height: 48px; white-space: normal; text-align: center;
+}
+.review-options > div { min-width: 0; }
+.review-options > div:has(textarea) { grid-column: 1 / -1; }

@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { actualTranscript, advanceQuestion, autoQuestion, emptyQuestion, isDuplicateFinal, markQuestionHandled, partialGraceMs, QUESTION_SETTLE_MS } from '../shared/interviewQuestion';
+import { actualTranscript, advanceQuestion, autoQuestion, emptyQuestion, isDuplicateFinal, markQuestionHandled, partialGraceMs, dispatchDelayMs, QUESTION_SETTLE_MS } from '../shared/interviewQuestion';
 import { isLikelyQuestion } from '../shared/textHeuristics';
 import { buildAnswerMessages, buildMemoUpdateMessages } from '../electron/llm/prompts';
 import type { TranscriptSegment } from '../shared/transcript';
 const seg = (text: string, startTs = 0, speaker: 'me' | 'them' = 'them'): TranscriptSegment => ({ id: startTs, text, startTs, endTs: startTs + 1000, speaker });
 
 describe('complete interview questions', () => {
+  it('only lets a system question start a response even with both inputs live', () => {
+    const mic = advanceQuestion(emptyQuestion(), seg('What is a cache?', 500, 'me'));
+    expect(autoQuestion(mic)).toBeUndefined();
+    const question = advanceQuestion(mic, seg('What is a queue?', 1800));
+    const overlap = advanceQuestion(question, seg('I would say a queue is...', 2000, 'me'));
+    expect(autoQuestion(overlap)).toBe('What is a queue?');
+    const answered = markQuestionHandled(overlap, 'What is a queue?');
+    expect(autoQuestion(advanceQuestion(answered, seg('Can you hear me?', 3300, 'me')))).toBeUndefined();
+  });
+  it('shortens settled questions but retains the full grace period for live qualifiers', () => {
+    expect(dispatchDelayMs('How?', 0)).toBe(450);
+    expect(dispatchDelayMs('请介绍自己。', 0)).toBe(700);
+    expect(dispatchDelayMs('What is a queue?', partialGraceMs('with examples'))).toBeGreaterThan(2700);
+  });
   it('gives an explicit live qualifier time to finish without holding other questions', () => {
     expect(partialGraceMs()).toBe(0);
     expect(partialGraceMs('One more thing')).toBe(QUESTION_SETTLE_MS);
@@ -90,12 +104,12 @@ describe('complete interview questions', () => {
     const state = advanceQuestion(emptyQuestion(), seg('Are you available to work part-time?'));
     expect(autoQuestion(advanceQuestion(state, seg(ack, 1100, 'me')))).toBe(state.block!.text);
     const closed = advanceQuestion(state, seg('I can work on Fridays.', 1200, 'me'));
-    expect(autoQuestion(advanceQuestion(closed, seg(ack, 2400, 'me')))).toBeUndefined();
+    expect(autoQuestion(advanceQuestion(closed, seg(ack, 2400, 'me')))).toBe(state.block!.text);
   });
-  it('closes the block when the candidate answers and accepts a short follow-up', () => {
+  it('keeps the pending question while separating the next short follow-up', () => {
     let state = advanceQuestion(emptyQuestion(), seg('Tell me about your project'));
     state = advanceQuestion(state, seg('I built a search prototype', 1200, 'me'));
-    expect(autoQuestion(state)).toBeUndefined();
+    expect(autoQuestion(state)).toBe('Tell me about your project');
     state = advanceQuestion(state, seg('Why?', 2500));
     expect(autoQuestion(state)).toBe('Why?');
     expect(state.block?.text).not.toContain('project');
