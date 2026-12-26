@@ -52,7 +52,7 @@ import { InterviewLibraryStore } from './interviewLibrary';
 import { SessionStore } from './sessions';
 import { DOC_EXTENSIONS, readPickedDocument } from './docparse';
 import { basename } from 'path';
-import { chatOnce, chatStream, type ChatResult } from './llm/adapter';
+import { chatOnce, chatStream, IncompleteChatError, type ChatResult } from './llm/adapter';
 import { visionChat } from './llm/vision';
 import {
   buildAnswerMessages,
@@ -1016,7 +1016,7 @@ function bootstrap(): void {
               apiKey,
               proxyUrl: vision.config.proxyUrl,
             },
-            input, ac.signal, streamVision ? onDelta : undefined,
+            input, ac.signal, streamVision ? onDelta : undefined, { verifyInterviewCompletion: true },
           ).then((text) => {
             if (!streamVision) onDelta?.(text);
             return { text };
@@ -1039,7 +1039,16 @@ function bootstrap(): void {
         sendEv({ requestId: payload.requestId, kind: 'model', modelName: vision ? vision.config.model! : settings.data.llm.model, ...(vision ? { visionSlot: vision.id } : {}) });
         const result = await generate(messages, push);
         ac.signal.throwIfAborted();
-        if (bilingual) result.text = await completeBilingualAnswer(result.text, async (input) => (await generate(input)).text);
+        if (bilingual) {
+          try {
+            result.text = await completeBilingualAnswer(result.text, async (input) => (await generate(input)).text);
+          } catch (error) {
+            // A failed repair is not a complete bilingual answer, and its
+            // partial translation should not replace the original text.
+            if (error instanceof IncompleteChatError) throw new IncompleteChatError(error.reason, result.text, error);
+            throw error;
+          }
+        }
         return result;
       })();
       work
@@ -1056,11 +1065,24 @@ function bootstrap(): void {
         })
         .catch((e: Error) => {
           if (ac.signal.aborted) return; // user cancelled — not an error
+          if (e instanceof IncompleteChatError) {
+            const message = {
+              eof: '回答中断：模型输出未正常结束。 / Answer interrupted: missing completion signal.',
+              network: '回答中断：网络连接失败。 / Answer interrupted: network failure.',
+              length: '回答中断：模型达到输出长度上限。 / Answer interrupted: output length limit reached.',
+              provider: '回答中断：模型未能完成回答。 / Answer interrupted: provider did not complete the answer.',
+            }[e.reason];
+            console.warn('[llm] incomplete answer:', e.reason);
+            sendEv({ requestId: payload.requestId, kind: 'error', message, partialText: e.partialText, incomplete: true });
+            return;
+          }
           const message = redactSecrets(e.message).split(apiKey).join('[redacted]');
           console.error('[llm] request failed:', message);
           sendEv({ requestId: payload.requestId, kind: 'error', message });
         })
-        .finally(() => llmControllers.delete(payload.requestId));
+        .finally(() => {
+          if (llmControllers.get(payload.requestId) === ac) llmControllers.delete(payload.requestId);
+        });
     });
     ipcMain.on(IPC.llmCancel, (_e, requestId: string) => {
       llmControllers.get(requestId)?.abort();

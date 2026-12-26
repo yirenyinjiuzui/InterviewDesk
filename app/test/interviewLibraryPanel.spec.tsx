@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { InterviewLibraryPanel } from '../src/components/InterviewLibraryPanel';
 import { I18nProvider } from '../src/i18n';
 import { readPickedDocument } from '../electron/docparse';
-import { bankMaterialKey } from '../shared/interviewBank';
+import { bankMaterialKey, matchBankAnswer } from '../shared/interviewBank';
 import { InterviewLibraryStore } from '../electron/interviewLibrary';
 
 describe('Interview materials import retry', () => {
@@ -397,6 +397,87 @@ describe('Interview materials import retry', () => {
       expect(onClose).toHaveBeenCalledTimes(2);
       expect(store.get().questions).toEqual(['constructor']);
       expect(Object.keys(store.get().answers ?? {})).toEqual([]);
+    } finally { store.close(); }
+  });
+  it.each(['zh', 'en'] as const)('preserves literal section headings in manually edited bilingual answers (%s)', async (lang) => {
+    const zh = lang === 'zh', file = join(dir, 'literal-manual-answer.sqlite');
+    const question = 'Explain your test report format?';
+    const a = { id: 'A', name: 'Synthetic A', createdAt: 1, turns: [], resumeText: 'Synthetic CV', jdText: 'Role A' };
+    const b = { ...a, id: 'B', name: 'Synthetic B', jdText: 'Role B' };
+    const savedA = { english: 'Original A answer.', chinese: '甲场原答案。', materialKey: bankMaterialKey(a.resumeText, a.jdText) };
+    const savedB = { english: 'Original B answer.', chinese: '乙场原答案。', materialKey: bankMaterialKey(b.resumeText, b.jdText) };
+    const english = 'I describe the report sections.\nNotes: Include a reproducible example.\nResults: Keep the original metrics.';
+    const chinese = '我说明报告的各部分。\n备注：给出可复现的示例。\n结果：保留原始指标。';
+    const english2 = 'English answer: I label every field.\nChinese translation: This is a literal report label.\nI also include the expected result.';
+    const chinese2 = '中文翻译：这是报告里的字段名。\n然后补充结论和原始数据。';
+    let store = new InterviewLibraryStore(file);
+    const prepareBankAnswer = vi.fn(), llmCancel = vi.fn();
+    vi.stubGlobal('mc', { prepareBankAnswer, llmCancel });
+    const onSave = vi.fn(async (value: import('../shared/protocol').InterviewLibraryUpdate) => { store.save(value); });
+    const onApply = vi.fn().mockResolvedValue(undefined), onClose = vi.fn();
+    const mount = async (current: typeof a, key: string) => {
+      await act(async () => root.render(<I18nProvider lang={lang}><InterviewLibraryPanel
+        key={key} library={store.get()} current={current} sessions={[a, b]} hasLegacyFile={false}
+        onSave={onSave} onApply={onApply} onClose={onClose}/></I18nProvider>));
+      await click(zh ? '题库' : 'Questions');
+    };
+    const click = (label: string) => act(async () => [...container.querySelectorAll('button')].find(el => el.textContent === label)!.click());
+    const editor = (which: string) => container.querySelector<HTMLTextAreaElement>(`[data-bank-${which}]`)!;
+    const edit = (field: HTMLTextAreaElement, text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const save = () => click(zh ? '保存并用于本场' : 'Save and use for this session');
+    try {
+      store.save({ questions: [question], answers: { [question]: savedA } });
+      store.save({ questions: [question], answers: { [question]: savedB } });
+      const before = store.get();
+      await mount(a, 'A');
+      await edit(editor('english'), english);
+      await edit(editor('chinese'), chinese);
+      expect(store.get()).toEqual(before);
+      expect(onSave).not.toHaveBeenCalled();
+      await save();
+      expect(onClose).toHaveBeenCalledTimes(1);
+      store.close(); store = new InterviewLibraryStore(file);
+      const expectedA = { ...savedA, english, chinese };
+      expect.soft(store.get().answers?.[question]).toEqual(expectedA);
+      expect(store.get().answerHistory?.[question]).toContainEqual(savedB);
+
+      await mount(b, 'B');
+      expect(editor('english').value).toBe(savedB.english);
+      expect(editor('chinese').value).toBe(savedB.chinese);
+      // Invalid bilingual content still must not be saved as a complete answer.
+      await edit(editor('english'), '纯中文不应当作英文');
+      await edit(editor('chinese'), chinese2);
+      await save();
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(editor('english').value).toBe('纯中文不应当作英文');
+      // A heading alone is not valid answer content, but a literal heading
+      // followed by the user's own content is preserved.
+      await edit(editor('english'), 'English answer:');
+      await save();
+      expect(onSave).toHaveBeenCalledTimes(1);
+      await edit(editor('english'), '  ' + english2 + '  ');
+      await edit(editor('chinese'), '中文翻译：');
+      await save();
+      expect(onSave).toHaveBeenCalledTimes(1);
+      await edit(editor('chinese'), chinese2);
+      await save();
+      expect(onClose).toHaveBeenCalledTimes(2);
+      store.close(); store = new InterviewLibraryStore(file);
+      expect.soft(store.get().answers?.[question]).toEqual({ ...savedB, english: english2, chinese: chinese2 });
+      expect.soft(store.get().answerHistory?.[question]).toContainEqual(expectedA);
+      const reopened = store.get();
+      expect.soft(matchBankAnswer(question, reopened, savedA.materialKey)?.answer).toEqual(expectedA);
+      expect.soft(matchBankAnswer(question, reopened, savedB.materialKey)?.answer)
+        .toEqual({ ...savedB, english: english2, chinese: chinese2 });
+      await mount(a, 'A reopened');
+      expect.soft(editor('english').value).toBe(english);
+      expect.soft(editor('chinese').value).toBe(chinese);
+      expect(prepareBankAnswer).not.toHaveBeenCalled();
+      expect(llmCancel).not.toHaveBeenCalled();
     } finally { store.close(); }
   });
 

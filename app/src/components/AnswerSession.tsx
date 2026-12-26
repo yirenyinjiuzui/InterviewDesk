@@ -22,6 +22,7 @@ export function AnswerSession({
   onShowChineseQuestion,
   onTranslateQuestion,
   onRewrite,
+  onRetryTurn,
   onPinTurn,
   onAddScript,
   onToggleScript,
@@ -55,6 +56,7 @@ export function AnswerSession({
   onShowChineseQuestion: (show: boolean) => void;
   onTranslateQuestion: (turn: AnswerTurn) => void;
   onRewrite: (turn: AnswerTurn, style: RewriteStyle) => void;
+  onRetryTurn: (turn: AnswerTurn) => void;
   onPinTurn: (turn: AnswerTurn) => void;
   onAddScript: (title: string, text: string) => void;
   onToggleScript: (id: string) => void;
@@ -271,7 +273,8 @@ export function AnswerSession({
               </div>}
               <div className="turn-body">
                 {turn.status === 'error' ? (
-                  <>{turn.text && <div>{turn.text}</div>}<span className="answer-error">{turn.error}</span></>
+                  <>{turn.text && <div>{turn.text}</div>}<span className="answer-error" role={turn.incomplete ? 'alert' : undefined}>{turn.error}</span>
+                    {turn.incomplete && turn.kind !== 'vision' && <button className="btn btn-sm" disabled={!answersReady} onClick={() => onRetryTurn(turn)}>{t.uiLang === 'zh' ? '重新生成' : 'Regenerate'}</button>}</>
                 ) : (
                   <>
                     {turn.text || (turn.status === 'cancelled' ? (turn.error || (t.uiLang === 'zh' ? '已停止' : 'Stopped')) : turn.kind === 'vision' ? t.answer.visionWaiting : t.answer.genWaiting)}
